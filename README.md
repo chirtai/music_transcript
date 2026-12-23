@@ -1,6 +1,6 @@
 # music_transcript
 
-> Status: in development. Only the environment and the model benchmark (milestone M0) are done.
+> Status: in development. Done so far: model benchmark, `config` and `audio_io`.
 > Sections marked "planned" describe the design, not working features.
 
 ## 1. Project overview
@@ -56,7 +56,13 @@ Requirements: Linux, [uv](https://docs.astral.sh/uv/) and FFmpeg. Windows has no
 uv sync
 ```
 
-There is no application or test suite to run yet.
+Run the tests:
+
+```bash
+uv run pytest
+```
+
+There is no application to run yet.
 
 ## 7. Example input and output
 

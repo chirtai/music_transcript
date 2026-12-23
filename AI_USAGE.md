@@ -1,6 +1,6 @@
 # AI usage declaration
 
-Updated after each module. Last update: milestone M0.
+Updated after each module. Last update: module `audio_io`.
 
 ## 1. Tools used
 
@@ -18,12 +18,14 @@ Research, system design, code, tests and documentation, directed by the project 
 - Chose separation quality over speed.
 - Decided to leave out YouTube input.
 - Reviewed the plan and told the AI to implement it.
+- Chose BS-Roformer-SW as the model after seeing the benchmark.
 - Chose the repository name and visibility, and approved the added `audioread` dependency.
 
 ## 4. Important AI-generated components
 
 - The system design and module breakdown.
 - `pyproject.toml`, `.gitignore`, `README.md` and this file.
+- `config.py`, `audio_io.py` and their tests.
 - The scripts used to benchmark the two models (not included in the repository).
 
 ## 5. Prompt purposes
@@ -32,6 +34,7 @@ Research, system design, code, tests and documentation, directed by the project 
 |---|---|
 | 1 | Describe the system; request a plan, tech stack and functions |
 | 2 | Create the repository and documentation; implement, commit and push module by module |
+| 3 | Confirm the model choice and continue |
 
 ## 6. Student modifications
 
@@ -42,4 +45,6 @@ None so far.
 - M0: ran both candidate models on a real 24-second excerpt. Checked that six tracks were
   produced with the same length as the input, and measured time and memory.
 - M0: compared the SHA-256 of the BS-Roformer-SW weights with the digest published on GitHub.
+- `audio_io`: automated tests with real FFmpeg on five formats, invalid files, a playlist
+  disguised as MP3, a video without sound, unusual file names and the length limit.
 - Separation quality has not been validated by listening yet.
