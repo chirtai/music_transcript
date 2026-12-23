@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stem splitter</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <h1>Stem splitter</h1>
+    <p>Split a song into vocals, piano, guitar, bass, drums and other sounds.</p>
+
+    <form id="upload-form">
+      <label for="file-input">Audio file (MP3, WAV, FLAC, M4A or OGG; up to 200 MB and 15 minutes)</label>
+      <div class="row">
+        <input id="file-input" type="file" accept=".mp3,.wav,.flac,.m4a,.ogg,audio/*" required>
+        <button id="upload-button" class="primary">Split song</button>
+      </div>
+      <p class="hint">Splitting takes about four times the length of the song on a laptop CPU.</p>
+      <p id="upload-error" class="error" role="alert"></p>
+    </form>
+
+    <div id="songs"></div>
+  </main>
+
+  <template id="song-template">
+    <section class="song">
+      <header class="row">
+        <h2 class="song-name"></h2>
+        <button class="delete" type="button">Delete</button>
+      </header>
+      <p class="song-status" role="status"></p>
+      <div class="results" hidden>
+        <ul class="tracks"></ul>
+        <div class="row">
+          <label>Format
+            <select class="format">
+              <option value="mp3">MP3</option>
+              <option value="wav">WAV</option>
+            </select>
+          </label>
+          <button class="download-selected primary" type="button">Download selected (ZIP)</button>
+        </div>
+      </div>
+    </section>
+  </template>
+
+  <template id="track-template">
+    <li class="track">
+      <label><input type="checkbox"> <span class="track-name"></span></label>
+      <audio controls preload="none"></audio>
+      <span class="links"><a class="mp3">MP3</a> <a class="wav">WAV</a></span>
+      <span class="absent hint" hidden>Almost silent, probably not in this song</span>
+    </li>
+  </template>
+
+  <script src="app.js"></script>
+</body>
+</html>

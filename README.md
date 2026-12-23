@@ -1,8 +1,6 @@
 # music_transcript
 
-> Status: in development. Done so far: model benchmark, `config`, `audio_io`,
-> `separator`, `analysis`, `jobs`, `api`. The web page is next.
-> Sections marked "planned" describe the design, not working features.
+> Status: working. Next: use the best available model for each track instead of one model for all.
 
 ## 1. Project overview
 
@@ -16,8 +14,6 @@ remixing a single part requires separating that part from the mix.
 
 ## 3. Main features
 
-Planned:
-
 - Upload an audio file (mp3, wav, flac, m4a, ogg).
 - Separate it into six tracks.
 - Mark tracks that are almost silent as probably absent from the song.
@@ -27,7 +23,7 @@ Out of scope: YouTube links, sheet music or MIDI output, user accounts, public h
 
 ## 4. System architecture
 
-Planned modules in `src/stem_splitter/`:
+Modules in `src/stem_splitter/`:
 
 | Module | Responsibility |
 |---|---|
@@ -70,12 +66,23 @@ Start the server (the first song also downloads the model, about 700 MB):
 uv run uvicorn stem_splitter.api:app --host 127.0.0.1 --port 8765
 ```
 
-The API documentation is then at <http://127.0.0.1:8765/docs>. Keep the host at `127.0.0.1`:
+Then open <http://127.0.0.1:8765>. The API documentation is at <http://127.0.0.1:8765/docs>. Keep the host at `127.0.0.1`:
 the application has no login.
 
 ## 7. Example input and output
 
-To be added when the application produces output.
+Input: `song.mp3`, a 12-second excerpt. The archive with all tracks as MP3 contained:
+
+```
+song - vocals.mp3
+song - piano.mp3
+song - guitar.mp3
+song - bass.mp3
+song - drums.mp3
+song - other.mp3
+```
+
+`piano` and `other` were marked as almost silent.
 
 ## 8. Results
 
@@ -104,4 +111,4 @@ Separation quality has not been evaluated yet.
 ## 10. Future improvements
 
 - GPU acceleration.
-- A choice between a fast and a high-quality model.
+- The best available model for each track.

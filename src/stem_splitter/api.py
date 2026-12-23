@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.staticfiles import StaticFiles
 
 from stem_splitter.audio_io import AudioError, encode_mp3
 from stem_splitter.config import Settings
@@ -30,6 +31,7 @@ from stem_splitter.jobs import (
 from stem_splitter.separator import STEM_NAMES
 
 COPY_CHUNK_BYTES = 1024 * 1024
+STATIC_DIR = Path(__file__).parent / "static"
 
 StemName = StrEnum("StemName", {name.upper(): name for name in STEM_NAMES})
 
@@ -174,6 +176,8 @@ def create_app(
             background=BackgroundTask(archive_path.unlink, missing_ok=True),
         )
 
+    # Added last, because it matches every path the API does not.
+    app.mount("/", StaticFiles(directory=STATIC_DIR, html=True))
     return app
 
 

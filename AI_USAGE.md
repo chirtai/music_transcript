@@ -1,6 +1,6 @@
 # AI usage declaration
 
-Updated after each module. Last update: module `api`.
+Updated after each module. Last update: web page.
 
 ## 1. Tools used
 
@@ -21,6 +21,7 @@ Research, system design, code, tests and documentation, directed by the project 
 - Chose BS-Roformer-SW as the model after seeing the benchmark.
 - Decided that deleting a song must stop its processing at once, and that the interface is in
   English.
+- Decided to use the best available model for each track, regardless of processing time.
 - Chose the repository name and visibility, and approved the added `audioread` dependency.
 
 ## 4. Important AI-generated components
@@ -28,7 +29,7 @@ Research, system design, code, tests and documentation, directed by the project 
 - The system design and module breakdown.
 - `pyproject.toml`, `.gitignore`, `README.md` and this file.
 - `config.py`, `audio_io.py`, `separator.py`, `analysis.py`, `jobs.py`,
-  `api.py` and their tests.
+  `api.py`, the web page (`static/`) and their tests.
 - The scripts used to benchmark the two models (not included in the repository).
 
 ## 5. Prompt purposes
@@ -38,6 +39,8 @@ Research, system design, code, tests and documentation, directed by the project 
 | 1 | Describe the system; request a plan, tech stack and functions |
 | 2 | Create the repository and documentation; implement, commit and push module by module |
 | 3 | Confirm the model choice and continue |
+| 4 | Ask for the best model for each track; ask to try DeFormer |
+| 5 | Approve the plan for this change |
 
 ## 6. Student modifications
 
@@ -61,4 +64,6 @@ None so far.
 - `api`: tests for uploads, downloads, limits, invalid input and deletion. Also run by hand with
   `curl` and the real model on a 12-second MP3: all tracks had the right format and length, and
   deleting a running song left no process or files behind.
+- Web page: driven in a headless browser through upload, errors, reload, playback, seeking,
+  downloads and deletion, and checked at desktop and phone sizes.
 - Separation quality has not been validated by listening yet.
