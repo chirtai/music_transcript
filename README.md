@@ -1,7 +1,7 @@
 # music_transcript
 
 > Status: in development. Done so far: model benchmark, `config`, `audio_io`,
-> `separator`, `analysis`.
+> `separator`, `analysis`, `jobs`.
 > Sections marked "planned" describe the design, not working features.
 
 ## 1. Project overview
@@ -80,7 +80,10 @@ Measured on an Intel Core i7-12700H (CPU only, 31 GB RAM) with a 24-second excer
 | BS-Roformer-SW | 87.5 s | 3.65x | 2.26 GB |
 | htdemucs_6s | 15.0 s | 0.62x | 1.51 GB |
 
-Each run was done once. Separation quality has not been evaluated yet.
+Each run was done once. The full 133-second song took 604.8 s with BS-Roformer-SW (4.55x, peak
+memory 2.84 GB) while other programs were also using the CPU.
+
+Separation quality has not been evaluated yet.
 
 ## 9. Limitations
 

@@ -1,6 +1,6 @@
 # AI usage declaration
 
-Updated after each module. Last update: module `analysis`.
+Updated after each module. Last update: module `jobs`.
 
 ## 1. Tools used
 
@@ -19,13 +19,15 @@ Research, system design, code, tests and documentation, directed by the project 
 - Decided to leave out YouTube input.
 - Reviewed the plan and told the AI to implement it.
 - Chose BS-Roformer-SW as the model after seeing the benchmark.
+- Decided that deleting a song must stop its processing at once, and that the interface is in
+  English.
 - Chose the repository name and visibility, and approved the added `audioread` dependency.
 
 ## 4. Important AI-generated components
 
 - The system design and module breakdown.
 - `pyproject.toml`, `.gitignore`, `README.md` and this file.
-- `config.py`, `audio_io.py`, `separator.py`, `analysis.py` and their tests.
+- `config.py`, `audio_io.py`, `separator.py`, `analysis.py`, `jobs.py` and their tests.
 - The scripts used to benchmark the two models (not included in the repository).
 
 ## 5. Prompt purposes
@@ -53,4 +55,6 @@ None so far.
   input to real music and kept the limit.
 - `analysis`: tests against the calculated level of a sine wave, silence and a short sound in
   a long silence. Also run on the M0 stems.
+- `jobs`: tests with fake separation processes for success, crashes, deleting running, queued
+  and finished jobs, shutdown and cleanup.
 - Separation quality has not been validated by listening yet.
