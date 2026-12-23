@@ -1,6 +1,8 @@
 import subprocess
 
+import numpy as np
 import pytest
+import soundfile as sf
 
 from stem_splitter.audio_io import (
     AudioError,
@@ -22,7 +24,7 @@ def test_supported_formats_convert_to_model_input(make_tone, tmp_path, extension
     convert_to_wav(source, target)
 
     info = probe_audio(target)
-    assert (info.codec, info.sample_rate, info.channels) == ("pcm_s16le", 44100, 2)
+    assert (info.codec, info.sample_rate, info.channels) == ("pcm_f32le", 44100, 2)
     assert info.duration_seconds == pytest.approx(2, abs=0.1)
 
 
@@ -73,6 +75,14 @@ def test_unusual_file_name_is_not_read_as_an_option(make_tone, tmp_path):
     target = tmp_path / "converted.wav"
     convert_to_wav(source, target)
     assert target.exists()
+
+
+def test_conversion_keeps_peaks_above_full_scale(tmp_path):
+    source = tmp_path / "loud.wav"
+    sf.write(source, np.full((4410, 2), 1.5), 44100, subtype="FLOAT")
+    target = tmp_path / "converted.wav"
+    convert_to_wav(source, target)
+    assert sf.read(target)[0].max() == pytest.approx(1.5)
 
 
 def test_failed_conversion_leaves_no_files(tmp_path):

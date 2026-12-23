@@ -74,11 +74,14 @@ def validate_audio(info: AudioInfo, settings: Settings) -> None:
 
 
 def convert_to_wav(source: Path, target: Path) -> None:
-    """Convert audio to the 44.1 kHz stereo WAV format the model expects."""
+    """Convert audio to the 44.1 kHz stereo WAV format the model expects.
+
+    Float samples keep peaks above full scale, which loud MP3 files often have.
+    """
     _run_ffmpeg(
         source,
         target,
-        ["-ar", str(SAMPLE_RATE), "-ac", "2", "-c:a", "pcm_s16le", "-f", "wav"],
+        ["-ar", str(SAMPLE_RATE), "-ac", "2", "-c:a", "pcm_f32le", "-f", "wav"],
     )
 
 

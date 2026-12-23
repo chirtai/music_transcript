@@ -50,7 +50,7 @@ def test_upload_and_download_tracks(make_client, make_tone, tmp_path):
         "vocals", "piano", "guitar", "bass", "drums", "other",
     }
 
-    for audio_format, codec in (("wav", "pcm_s16le"), ("mp3", "mp3")):
+    for audio_format, codec in (("wav", "pcm_s24le"), ("mp3", "mp3")):
         response = client.get(
             f"/api/jobs/{job['id']}/stems/vocals", params={"format": audio_format}
         )
