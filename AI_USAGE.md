@@ -1,6 +1,6 @@
 # AI usage declaration
 
-Updated after each module. Last update: module `audio_io`.
+Updated after each module. Last update: module `separator`.
 
 ## 1. Tools used
 
@@ -25,7 +25,7 @@ Research, system design, code, tests and documentation, directed by the project 
 
 - The system design and module breakdown.
 - `pyproject.toml`, `.gitignore`, `README.md` and this file.
-- `config.py`, `audio_io.py` and their tests.
+- `config.py`, `audio_io.py`, `separator.py` and their tests.
 - The scripts used to benchmark the two models (not included in the repository).
 
 ## 5. Prompt purposes
@@ -47,4 +47,8 @@ None so far.
 - M0: compared the SHA-256 of the BS-Roformer-SW weights with the digest published on GitHub.
 - `audio_io`: automated tests with real FFmpeg on five formats, invalid files, a playlist
   disguised as MP3, a video without sound, unusual file names and the length limit.
+- `separator`: tests with a fake model, and a test with the real model that checks that the
+  stems add up to the input. That test first failed on a synthetic tone (20% off, limit 10%).
+  The AI found that the wrapper was correct on real music (1.3% off), then changed the test
+  input to real music and kept the limit.
 - Separation quality has not been validated by listening yet.

@@ -1,6 +1,7 @@
 # music_transcript
 
-> Status: in development. Done so far: model benchmark, `config` and `audio_io`.
+> Status: in development. Done so far: model benchmark, `config`, `audio_io`,
+> `separator`.
 > Sections marked "planned" describe the design, not working features.
 
 ## 1. Project overview
@@ -59,7 +60,8 @@ uv sync
 Run the tests:
 
 ```bash
-uv run pytest
+uv run pytest            # fast tests
+uv run pytest -m slow    # runs the real model; downloads about 700 MB the first time
 ```
 
 There is no application to run yet.
