@@ -1,7 +1,7 @@
 # music_transcript
 
 > Status: in development. Done so far: model benchmark, `config`, `audio_io`,
-> `separator`.
+> `separator`, `analysis`.
 > Sections marked "planned" describe the design, not working features.
 
 ## 1. Project overview
