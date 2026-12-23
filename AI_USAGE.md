@@ -1,6 +1,6 @@
 # AI usage declaration
 
-Updated after each module. Last update: module `jobs`.
+Updated after each module. Last update: module `api`.
 
 ## 1. Tools used
 
@@ -27,7 +27,8 @@ Research, system design, code, tests and documentation, directed by the project 
 
 - The system design and module breakdown.
 - `pyproject.toml`, `.gitignore`, `README.md` and this file.
-- `config.py`, `audio_io.py`, `separator.py`, `analysis.py`, `jobs.py` and their tests.
+- `config.py`, `audio_io.py`, `separator.py`, `analysis.py`, `jobs.py`,
+  `api.py` and their tests.
 - The scripts used to benchmark the two models (not included in the repository).
 
 ## 5. Prompt purposes
@@ -57,4 +58,7 @@ None so far.
   a long silence. Also run on the M0 stems.
 - `jobs`: tests with fake separation processes for success, crashes, deleting running, queued
   and finished jobs, shutdown and cleanup.
+- `api`: tests for uploads, downloads, limits, invalid input and deletion. Also run by hand with
+  `curl` and the real model on a 12-second MP3: all tracks had the right format and length, and
+  deleting a running song left no process or files behind.
 - Separation quality has not been validated by listening yet.

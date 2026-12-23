@@ -1,7 +1,7 @@
 # music_transcript
 
 > Status: in development. Done so far: model benchmark, `config`, `audio_io`,
-> `separator`, `analysis`, `jobs`.
+> `separator`, `analysis`, `jobs`, `api`. The web page is next.
 > Sections marked "planned" describe the design, not working features.
 
 ## 1. Project overview
@@ -64,7 +64,14 @@ uv run pytest            # fast tests
 uv run pytest -m slow    # runs the real model; downloads about 700 MB the first time
 ```
 
-There is no application to run yet.
+Start the server (the first song also downloads the model, about 700 MB):
+
+```bash
+uv run uvicorn stem_splitter.api:app --host 127.0.0.1 --port 8765
+```
+
+The API documentation is then at <http://127.0.0.1:8765/docs>. Keep the host at `127.0.0.1`:
+the application has no login.
 
 ## 7. Example input and output
 

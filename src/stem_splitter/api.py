@@ -1,0 +1,219 @@
+"""HTTP API of the application."""
+
+import shutil
+import tempfile
+import threading
+import uuid
+import zipfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from enum import StrEnum
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from starlette.background import BackgroundTask
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from stem_splitter.audio_io import AudioError, encode_mp3
+from stem_splitter.config import Settings
+from stem_splitter.jobs import (
+    Job,
+    JobManager,
+    JobStatus,
+    SeparateFunction,
+    cleanup_old_jobs,
+    separate_song,
+)
+from stem_splitter.separator import STEM_NAMES
+
+COPY_CHUNK_BYTES = 1024 * 1024
+
+StemName = StrEnum("StemName", {name.upper(): name for name in STEM_NAMES})
+
+
+class AudioFormat(StrEnum):
+    WAV = "wav"
+    MP3 = "mp3"
+
+
+MEDIA_TYPES = {AudioFormat.WAV: "audio/wav", AudioFormat.MP3: "audio/mpeg"}
+
+
+class StemView(BaseModel):
+    name: str
+    present: bool
+
+
+class JobView(BaseModel):
+    """The state of a job as sent to the browser."""
+
+    id: str
+    name: str
+    status: JobStatus
+    error: str | None
+    elapsed_seconds: float
+    stems: list[StemView]
+
+    @classmethod
+    def from_job(cls, job: Job) -> "JobView":
+        is_done = job.status is JobStatus.DONE
+        return cls(
+            id=job.id,
+            name=job.original_name,
+            status=job.status,
+            error=job.error,
+            elapsed_seconds=round(job.elapsed_seconds, 1),
+            stems=[
+                StemView(name=name, present=present)
+                for name, present in job.present_stems.items()
+            ]
+            if is_done
+            else [],
+        )
+
+
+def get_manager(request: Request) -> JobManager:
+    return request.app.state.manager
+
+
+Manager = Annotated[JobManager, Depends(get_manager)]
+
+
+def get_job(job_id: str, manager: Manager) -> Job:
+    job = manager.get(job_id)
+    if job is None:
+        raise HTTPException(404, "Song not found.")
+    return job
+
+
+def get_finished_job(job: Annotated[Job, Depends(get_job)]) -> Job:
+    if job.status is not JobStatus.DONE:
+        raise HTTPException(409, "The tracks are not ready.")
+    return job
+
+
+FinishedJob = Annotated[Job, Depends(get_finished_job)]
+
+
+def create_app(
+    settings: Settings | None = None, separate: SeparateFunction = separate_song
+) -> FastAPI:
+    """Build the application. Tests pass their own settings and separation."""
+    settings = settings or Settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        cleanup_old_jobs(settings)
+        app.state.manager = JobManager(settings, separate)
+        yield
+        app.state.manager.close()
+
+    app = FastAPI(title="Stem splitter", lifespan=lifespan)
+    # Stops other websites from reaching this local server through a domain
+    # name that they point to 127.0.0.1.
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+    mp3_lock = threading.Lock()
+
+    @app.post("/api/jobs", status_code=201)
+    def create_job(file: UploadFile, manager: Manager) -> JobView:
+        settings.jobs_dir.mkdir(parents=True, exist_ok=True)
+        upload_path = settings.jobs_dir / f"{uuid.uuid4().hex}.upload"
+        try:
+            _save_upload(file, upload_path, settings.max_upload_bytes)
+            job = manager.submit(upload_path, file.filename or "song")
+        except AudioError as error:
+            raise HTTPException(422, str(error)) from error
+        finally:
+            upload_path.unlink(missing_ok=True)
+        return JobView.from_job(job)
+
+    @app.get("/api/jobs/{job_id}")
+    def read_job(job: Annotated[Job, Depends(get_job)]) -> JobView:
+        return JobView.from_job(job)
+
+    @app.delete("/api/jobs/{job_id}", status_code=204)
+    def delete_job(job_id: str, manager: Manager) -> Response:
+        if not manager.delete(job_id):
+            raise HTTPException(404, "Song not found.")
+        return Response(status_code=204)
+
+    @app.get("/api/jobs/{job_id}/stems/{stem}")
+    def read_stem(
+        job: FinishedJob, stem: StemName, format: AudioFormat = AudioFormat.WAV
+    ) -> FileResponse:
+        return FileResponse(
+            _stem_file(job, stem, format, mp3_lock),
+            media_type=MEDIA_TYPES[format],
+            filename=_download_name(job, stem, format),
+        )
+
+    @app.get("/api/jobs/{job_id}/archive")
+    def read_archive(
+        job: FinishedJob, stems: str, format: AudioFormat = AudioFormat.WAV
+    ) -> FileResponse:
+        names = _parse_stems(stems)
+        files = {
+            _download_name(job, name, format): _stem_file(job, name, format, mp3_lock)
+            for name in names
+        }
+        with tempfile.NamedTemporaryFile(
+            dir=job.directory, suffix=".zip", delete=False
+        ) as temporary:
+            archive_path = Path(temporary.name)
+        # Audio barely shrinks, so storing it uncompressed is much faster.
+        with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_STORED) as archive:
+            for file_name, path in files.items():
+                archive.write(path, file_name)
+        return FileResponse(
+            archive_path,
+            media_type="application/zip",
+            filename=f"{_song_title(job)} - tracks.zip",
+            background=BackgroundTask(archive_path.unlink, missing_ok=True),
+        )
+
+    return app
+
+
+def _save_upload(file: UploadFile, target: Path, max_bytes: int) -> None:
+    if file.size is not None and file.size > max_bytes:
+        limit_megabytes = max_bytes / (1024 * 1024)
+        raise HTTPException(413, f"The file is larger than {limit_megabytes:g} MB.")
+    with target.open("wb") as output:
+        shutil.copyfileobj(file.file, output, COPY_CHUNK_BYTES)
+
+
+def _parse_stems(text: str) -> list[StemName]:
+    try:
+        # dict.fromkeys removes duplicates and keeps the order.
+        return [StemName(name) for name in dict.fromkeys(text.split(","))]
+    except ValueError as error:
+        raise HTTPException(422, "Unknown track name.") from error
+
+
+def _stem_file(
+    job: Job, stem: StemName, audio_format: AudioFormat, mp3_lock: threading.Lock
+) -> Path:
+    wav_path = job.stem_path(stem)
+    if audio_format is AudioFormat.WAV:
+        return wav_path
+
+    mp3_path = wav_path.with_suffix(".mp3")
+    # Two requests for the same track must not write the file together.
+    with mp3_lock:
+        if not mp3_path.exists():
+            encode_mp3(wav_path, mp3_path)
+    return mp3_path
+
+
+def _song_title(job: Job) -> str:
+    return Path(job.original_name).stem or "song"
+
+
+def _download_name(job: Job, stem: StemName, audio_format: AudioFormat) -> str:
+    return f"{_song_title(job)} - {stem}.{audio_format}"
+
+
+app = create_app()
