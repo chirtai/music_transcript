@@ -35,6 +35,30 @@ form, .song {
 form .row { margin-top: 0.5rem; }
 input[type="file"] { flex: 1; min-width: 0; font: inherit; }
 
+fieldset {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin: 1rem 0 0;
+  padding: 0;
+  border: 0;
+}
+legend { padding: 0; margin-bottom: 0.5rem; }
+.quality-option {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-content: start;
+  gap: 0 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.quality-option:has(:checked) { border-color: var(--accent); }
+.quality-option input { accent-color: var(--accent); }
+.quality-option .hint { grid-column: 2; margin: 0; }
+.estimate { font-variant-numeric: tabular-nums; }
+
 button, select {
   padding: 0.45rem 0.9rem;
   border: 1px solid var(--border);
@@ -54,6 +78,9 @@ a { color: var(--accent); }
 .error:empty { display: none; }
 .song-status { margin: 0.25rem 0 0; font-variant-numeric: tabular-nums; }
 
+.song-quality { margin: 0; }
+.song-progress { width: 100%; margin-top: 0.5rem; accent-color: var(--accent); }
+
 .tracks { margin: 1rem 0; padding: 0; list-style: none; }
 .track {
   display: grid;
@@ -69,6 +96,7 @@ a { color: var(--accent); }
 .links a { margin-left: 0.5rem; }
 
 @media (max-width: 34rem) {
+  fieldset { grid-template-columns: 1fr; }
   .track { grid-template-columns: 1fr auto; }
   .track audio { grid-column: 1 / -1; grid-row: 2; }
   .track .absent { grid-column: 1 / -1; }

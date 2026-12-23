@@ -4,9 +4,10 @@ import time
 import pytest
 
 import fake_separation
+from stem_splitter import jobs
 from stem_splitter.audio_io import AudioError
-from stem_splitter.config import Settings
-from stem_splitter.jobs import JobManager, JobStatus, cleanup_old_jobs
+from stem_splitter.config import Quality, Settings
+from stem_splitter.jobs import Job, JobManager, JobStatus, cleanup_old_jobs
 
 
 @pytest.fixture
@@ -49,6 +50,42 @@ def test_successful_job(make_manager, make_tone):
     assert not upload.exists()
     # Only the results are kept.
     assert [path.name for path in job.directory.iterdir()] == ["stems"]
+
+
+@pytest.mark.parametrize("quality", Quality)
+def test_quality_reaches_the_separation(make_manager, make_tone, quality):
+    job = make_manager(fake_separation.write_quality).submit(make_tone(), "a.wav", quality)
+    wait_until(lambda: job.status.is_final)
+    assert (job.stems_dir / "quality").read_text() == quality
+
+
+def test_progress_is_read_from_the_running_separation(make_manager, make_tone):
+    job = make_manager(fake_separation.run_until_stopped).submit(make_tone(), "a.wav")
+    assert (job.progress, job.remaining_seconds) == (0, None)
+    wait_until(lambda: job.progress > 0)
+    assert job.progress == 0.25
+    assert job.remaining_seconds > 0
+
+
+def test_finished_job_has_full_progress_and_no_remaining_time(make_manager, make_tone):
+    job = make_manager().submit(make_tone(), "a.wav")
+    wait_until(lambda: job.status.is_final)
+    assert (job.progress, job.remaining_seconds) == (1, None)
+
+
+def test_remaining_time_counts_down_between_updates(monkeypatch, tmp_path):
+    now = 100.0
+    monkeypatch.setattr(jobs.time, "monotonic", lambda: now)
+    job = Job("id", "a.wav", tmp_path, status=JobStatus.SEPARATING)
+    job.separation_started_at = now
+    now = 110.0
+    job.record_progress(0.25)
+    assert job.remaining_seconds == pytest.approx(30)
+    now = 115.0
+    job.record_progress(0.25)
+    assert job.remaining_seconds == pytest.approx(25)
+    now = 200.0
+    assert job.remaining_seconds == 0
 
 
 def test_invalid_upload_creates_no_job(make_manager, settings, tmp_path):

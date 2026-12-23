@@ -11,7 +11,15 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, UploadFile
+from fastapi import (
+    Depends,
+    FastAPI,
+    Form,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
@@ -19,7 +27,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.staticfiles import StaticFiles
 
 from stem_splitter.audio_io import AudioError, encode_mp3
-from stem_splitter.config import Settings
+from stem_splitter.config import Quality, Settings
 from stem_splitter.jobs import (
     Job,
     JobManager,
@@ -54,20 +62,27 @@ class JobView(BaseModel):
 
     id: str
     name: str
+    quality: Quality
     status: JobStatus
     error: str | None
     elapsed_seconds: float
+    progress: float
+    remaining_seconds: float | None
     stems: list[StemView]
 
     @classmethod
     def from_job(cls, job: Job) -> "JobView":
         is_done = job.status is JobStatus.DONE
+        remaining = job.remaining_seconds
         return cls(
             id=job.id,
             name=job.original_name,
+            quality=job.quality,
             status=job.status,
             error=job.error,
             elapsed_seconds=round(job.elapsed_seconds, 1),
+            progress=round(job.progress, 3),
+            remaining_seconds=None if remaining is None else round(remaining, 1),
             stems=[
                 StemView(name=name, present=present)
                 for name, present in job.present_stems.items()
@@ -120,12 +135,16 @@ def create_app(
     mp3_lock = threading.Lock()
 
     @app.post("/api/jobs", status_code=201)
-    def create_job(file: UploadFile, manager: Manager) -> JobView:
+    def create_job(
+        file: UploadFile,
+        manager: Manager,
+        quality: Annotated[Quality, Form()] = Quality.MEDIUM,
+    ) -> JobView:
         settings.jobs_dir.mkdir(parents=True, exist_ok=True)
         upload_path = settings.jobs_dir / f"{uuid.uuid4().hex}.upload"
         try:
             _save_upload(file, upload_path, settings.max_upload_bytes)
-            job = manager.submit(upload_path, file.filename or "song")
+            job = manager.submit(upload_path, file.filename or "song", quality)
         except AudioError as error:
             raise HTTPException(422, str(error)) from error
         finally:

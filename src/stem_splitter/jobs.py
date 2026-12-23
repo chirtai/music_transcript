@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
+from typing import Protocol
 
 from stem_splitter.analysis import detect_present_stems
 from stem_splitter.audio_io import AudioError, convert_to_wav, probe_audio, validate_audio
@@ -42,11 +43,16 @@ class Job:
     id: str
     original_name: str
     directory: Path
+    quality: Quality = Quality.MEDIUM
     status: JobStatus = JobStatus.QUEUED
     error: str | None = None
     present_stems: dict[str, bool] = field(default_factory=dict)
     started_at: float | None = None
     finished_at: float | None = None
+    # Finished fraction of the separation, which takes almost all of the time.
+    progress: float = 0.0
+    separation_started_at: float | None = None
+    expected_separation_end: float | None = None
     cancelled: threading.Event = field(default_factory=threading.Event, repr=False)
 
     @property
@@ -65,6 +71,27 @@ class Job:
         end = time.monotonic() if self.finished_at is None else self.finished_at
         return end - self.started_at
 
+    @property
+    def remaining_seconds(self) -> float | None:
+        """Estimated time until the separation ends, or None if unknown."""
+        if (
+            self.status is not JobStatus.SEPARATING
+            or self.expected_separation_end is None
+        ):
+            return None
+        return max(0.0, self.expected_separation_end - time.monotonic())
+
+    def record_progress(self, fraction: float) -> None:
+        """Update the progress and the estimated end of the separation."""
+        # The estimate changes only when a window is finished. Otherwise it
+        # would grow while waiting for the next one.
+        if fraction <= self.progress or self.separation_started_at is None:
+            return
+        now = time.monotonic()
+        seconds_per_fraction = (now - self.separation_started_at) / fraction
+        self.expected_separation_end = now + seconds_per_fraction * (1 - fraction)
+        self.progress = fraction
+
     def stem_path(self, stem: str) -> Path:
         return self.stems_dir / f"{stem}.wav"
 
@@ -73,14 +100,28 @@ class JobCancelled(Exception):
     """The job was deleted while it was running."""
 
 
-SeparateFunction = Callable[[Settings, Path, Path], None]
+class SharedProgress(Protocol):
+    """A number in memory that is shared between two processes."""
+
+    value: float
 
 
-def separate_song(settings: Settings, wav_path: Path, output_dir: Path) -> None:
-    """Load the model and separate one song. Runs in its own process."""
-    StemSeparator(settings).separate(
-        wav_path, output_dir, Quality.MEDIUM, on_progress=lambda fraction: None
-    )
+SeparateFunction = Callable[[Settings, Path, Path, Quality, SharedProgress], None]
+
+
+def separate_song(
+    settings: Settings,
+    wav_path: Path,
+    output_dir: Path,
+    quality: Quality,
+    progress: SharedProgress,
+) -> None:
+    """Load the models and separate one song. Runs in its own process."""
+
+    def report(fraction: float) -> None:
+        progress.value = fraction
+
+    StemSeparator(settings).separate(wav_path, output_dir, quality, report)
 
 
 class JobManager:
@@ -93,15 +134,17 @@ class JobManager:
         self._separate = separate
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
-        # One worker, because a single separation already uses all CPU cores.
+        # One worker, because the GPU has no room for two separations.
         self._executor = ThreadPoolExecutor(max_workers=1)
 
-    def submit(self, upload_path: Path, original_name: str) -> Job:
+    def submit(
+        self, upload_path: Path, original_name: str, quality: Quality = Quality.MEDIUM
+    ) -> Job:
         """Take over an uploaded file and queue it. Raise AudioError if invalid."""
         validate_audio(probe_audio(upload_path), self._settings)
 
         job_id = uuid.uuid4().hex
-        job = Job(job_id, original_name, self._settings.jobs_dir / job_id)
+        job = Job(job_id, original_name, self._settings.jobs_dir / job_id, quality)
         job.directory.mkdir(parents=True)
         shutil.move(upload_path, job.source_path)
         with self._lock:
@@ -173,20 +216,27 @@ class JobManager:
         # A running model cannot be interrupted inside a thread, but a process
         # can be stopped at any time. "spawn" is used because forking a process
         # that has several threads can deadlock.
-        process = multiprocessing.get_context("spawn").Process(
+        context = multiprocessing.get_context("spawn")
+        # Without a lock, because a process stopped while holding the lock would
+        # block this thread forever. Only one process writes the number.
+        progress = context.Value("d", 0.0, lock=False)
+        process = context.Process(
             target=self._separate,
-            args=(self._settings, wav_path, job.stems_dir),
+            args=(self._settings, wav_path, job.stems_dir, job.quality, progress),
             daemon=True,
         )
+        job.separation_started_at = time.monotonic()
         process.start()
         while process.is_alive():
             if job.cancelled.wait(CANCEL_CHECK_SECONDS):
                 process.kill()
                 process.join()
                 raise JobCancelled
+            job.record_progress(progress.value)
         process.join()
         if process.exitcode != 0:
             raise RuntimeError(f"Separation process exited with {process.exitcode}")
+        job.record_progress(1.0)
 
     def _advance(self, job: Job, status: JobStatus) -> None:
         with self._lock:

@@ -11,6 +11,10 @@ const STATUS_TEXT = {
   failed: "Failed",
 };
 
+const QUALITY_TEXT = { low: "Low", medium: "Medium", high: "High" };
+// Processing time divided by the length of the song, measured on an Intel Arc A370M.
+const TIME_FACTORS = { low: 2.4, medium: 5.6, high: 17 };
+
 const form = document.getElementById("upload-form");
 const fileInput = document.getElementById("file-input");
 const uploadButton = document.getElementById("upload-button");
@@ -52,7 +56,45 @@ function formatTime(seconds) {
 function statusText(song) {
   if (song.status === "failed") return song.error;
   const label = STATUS_TEXT[song.status];
-  return song.status === "queued" ? label : `${label} (${formatTime(song.elapsed_seconds)})`;
+  if (song.status === "queued") return label;
+  const elapsed = formatTime(song.elapsed_seconds);
+  // The remaining time is unknown until the first part of the song is finished.
+  if (song.remaining_seconds === null) return `${label} (${elapsed})`;
+  const percent = Math.floor(song.progress * 100);
+  return `${label}: ${percent}%, ${formatRemaining(song.remaining_seconds)} left (${elapsed})`;
+}
+
+function formatRemaining(seconds) {
+  return seconds < 60 ? "less than a minute" : `about ${Math.round(seconds / 60)} min`;
+}
+
+// Returns null if the browser cannot read the file. The server may still accept it.
+function readDuration(file) {
+  return new Promise((resolve) => {
+    const audio = new Audio();
+    const url = URL.createObjectURL(file);
+    const finish = (duration) => {
+      URL.revokeObjectURL(url);
+      resolve(Number.isFinite(duration) ? duration : null);
+    };
+    audio.addEventListener("loadedmetadata", () => finish(audio.duration));
+    audio.addEventListener("error", () => finish(null));
+    audio.preload = "metadata";
+    audio.src = url;
+  });
+}
+
+async function showEstimates() {
+  const file = fileInput.files[0];
+  const duration = file ? await readDuration(file) : null;
+  // Another file may have been chosen while this one was read.
+  if (file !== fileInput.files[0]) return;
+  for (const option of form.querySelectorAll(".quality-option")) {
+    const factor = TIME_FACTORS[option.querySelector("input").value];
+    const minutes = Math.max(1, Math.round((duration * factor) / 60));
+    option.querySelector(".estimate").textContent =
+      duration === null ? "" : `About ${minutes} min for this song`;
+  }
 }
 
 function createTrack(songUrl, stem) {
@@ -96,6 +138,7 @@ function addSong(id) {
   const songUrl = `/api/jobs/${id}`;
   const card = document.getElementById("song-template").content.cloneNode(true).firstElementChild;
   const status = card.querySelector(".song-status");
+  const progressBar = card.querySelector(".song-progress");
   const deleteButton = card.querySelector(".delete");
   songList.prepend(card);
 
@@ -128,7 +171,10 @@ function addSong(id) {
 
       const song = await response.json();
       card.querySelector(".song-name").textContent = song.name;
+      card.querySelector(".song-quality").textContent = `Quality: ${QUALITY_TEXT[song.quality]}`;
       status.textContent = statusText(song);
+      progressBar.hidden = song.status !== "separating";
+      progressBar.value = song.progress;
       status.classList.toggle("error", song.status === "failed");
       if (song.status === "done") showResults(card, songUrl, song);
       if (song.status === "done" || song.status === "failed") return;
@@ -148,12 +194,14 @@ form.addEventListener("submit", async (event) => {
   try {
     const body = new FormData();
     body.append("file", fileInput.files[0]);
+    body.append("quality", form.elements.quality.value);
     const response = await fetch("/api/jobs", { method: "POST", body });
     if (!response.ok) throw new Error(await readError(response));
     const song = await response.json();
     saveSongIds([...loadSongIds(), song.id]);
     addSong(song.id);
     form.reset();
+    showEstimates();
   } catch (error) {
     uploadError.textContent = `Could not add the song: ${error.message}`;
   } finally {
@@ -162,4 +210,6 @@ form.addEventListener("submit", async (event) => {
   }
 });
 
+fileInput.addEventListener("change", showEstimates);
+showEstimates();
 loadSongIds().forEach(addSong);

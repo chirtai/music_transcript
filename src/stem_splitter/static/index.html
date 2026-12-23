@@ -18,7 +18,28 @@
         <input id="file-input" type="file" accept=".mp3,.wav,.flac,.m4a,.ogg,audio/*" required>
         <button id="upload-button" class="primary">Split song</button>
       </div>
-      <p class="hint">Splitting takes about four times the length of the song on a laptop CPU.</p>
+      <fieldset>
+        <legend>Quality</legend>
+        <label class="quality-option">
+          <input type="radio" name="quality" value="low">
+          <span class="quality-label">Low</span>
+          <span class="hint">Fastest. One model separates everything.</span>
+          <span class="hint estimate"></span>
+        </label>
+        <label class="quality-option">
+          <input type="radio" name="quality" value="medium" checked>
+          <span class="quality-label">Medium</span>
+          <span class="hint">A second model separates the vocals first.</span>
+          <span class="hint estimate"></span>
+        </label>
+        <label class="quality-option">
+          <input type="radio" name="quality" value="high">
+          <span class="quality-label">High</span>
+          <span class="hint">Takes 3 times as long as Medium. The difference is small.</span>
+          <span class="hint estimate"></span>
+        </label>
+      </fieldset>
+      <p class="hint">Times are estimates for an Intel Arc A370M GPU. Without a supported GPU it takes about 3 times as long.</p>
       <p id="upload-error" class="error" role="alert"></p>
     </form>
 
@@ -31,7 +52,9 @@
         <h2 class="song-name"></h2>
         <button class="delete" type="button">Delete</button>
       </header>
+      <p class="hint song-quality"></p>
       <p class="song-status" role="status"></p>
+      <progress class="song-progress" max="1" aria-label="Splitting progress" hidden></progress>
       <div class="results" hidden>
         <ul class="tracks"></ul>
         <div class="row">

@@ -26,9 +26,10 @@ def make_client(tmp_path):
         client.__exit__(None, None, None)
 
 
-def upload(client, path, name=None):
+def upload(client, path, name=None, **fields):
     with path.open("rb") as file:
-        return client.post("/api/jobs", files={"file": (name or path.name, file)})
+        files = {"file": (name or path.name, file)}
+        return client.post("/api/jobs", files=files, data=fields)
 
 
 def finished_job(client, path, name=None):
@@ -84,6 +85,30 @@ def test_seeking_in_a_track_is_supported(make_client, make_tone):
     )
     assert response.status_code == 206
     assert len(response.content) == 100
+
+
+def test_quality_is_chosen_with_the_upload(make_client, make_tone):
+    client = make_client()
+    assert upload(client, make_tone()).json()["quality"] == "medium"
+    assert upload(client, make_tone(), quality="high").json()["quality"] == "high"
+
+
+def test_unknown_quality_is_rejected_and_not_stored(make_client, make_tone, tmp_path):
+    assert upload(make_client(), make_tone(), quality="best").status_code == 422
+    assert not (tmp_path / "jobs").exists()
+
+
+def test_progress_and_remaining_time_are_reported(make_client, make_tone):
+    client = make_client(fake_separation.run_until_stopped)
+    job = upload(client, make_tone()).json()
+    assert (job["progress"], job["remaining_seconds"]) == (0, None)
+    deadline = time.monotonic() + 10
+    while job["progress"] == 0:
+        assert time.monotonic() < deadline, job
+        time.sleep(0.02)
+        job = client.get(f"/api/jobs/{job['id']}").json()
+    assert job["progress"] == 0.25
+    assert job["remaining_seconds"] > 0
 
 
 def test_invalid_audio_is_rejected_and_not_stored(make_client, tmp_path):
