@@ -56,6 +56,15 @@
       <p class="song-status" role="status"></p>
       <progress class="song-progress" max="1" aria-label="Splitting progress" hidden></progress>
       <div class="results" hidden>
+        <div class="row player">
+          <button class="open-player" type="button">Play tracks together</button>
+          <span class="player-status hint" role="status"></span>
+          <div class="transport" hidden>
+            <button class="play primary" type="button">Play</button>
+            <input class="seek" type="range" min="0" step="0.1" value="0" aria-label="Position">
+            <span class="time"></span>
+          </div>
+        </div>
         <ul class="tracks"></ul>
         <div class="row">
           <label>Format
@@ -74,11 +83,17 @@
     <li class="track">
       <label><input type="checkbox"> <span class="track-name"></span></label>
       <audio controls preload="none"></audio>
+      <div class="mixer" hidden>
+        <button class="mute" type="button" aria-pressed="false">Mute</button>
+        <button class="solo" type="button" aria-pressed="false">Solo</button>
+        <input class="volume" type="range" min="0" max="1" step="0.01" value="1">
+      </div>
       <span class="links"><a class="mp3">MP3</a> <a class="wav">WAV</a></span>
       <span class="absent hint" hidden>Almost silent, probably not in this song</span>
     </li>
   </template>
 
+  <script src="player.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

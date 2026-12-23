@@ -15,6 +15,11 @@ const QUALITY_TEXT = { low: "Low", medium: "Medium", high: "High" };
 // Processing time divided by the length of the song, measured on an Intel Arc A370M.
 const TIME_FACTORS = { low: 2.4, medium: 5.6, high: 17 };
 
+const SAMPLE_RATE = 44100;
+// Decoded samples take 4 bytes and the samples in the WAV files 3 bytes.
+const MEMORY_PER_WAV_BYTE = 4 / 3;
+const LARGE_MEMORY_BYTES = 1e9;
+
 const form = document.getElementById("upload-form");
 const fileInput = document.getElementById("file-input");
 const uploadButton = document.getElementById("upload-button");
@@ -98,7 +103,10 @@ async function showEstimates() {
 }
 
 function createTrack(songUrl, stem) {
-  const track = document.getElementById("track-template").content.cloneNode(true);
+  const track = document
+    .getElementById("track-template")
+    .content.cloneNode(true).firstElementChild;
+  track.dataset.stem = stem.name;
   const trackUrl = `${songUrl}/stems/${stem.name}`;
   const checkbox = track.querySelector("input");
   checkbox.value = stem.name;
@@ -107,10 +115,145 @@ function createTrack(songUrl, stem) {
   track.querySelector("audio").src = `${trackUrl}?format=wav`;
   track.querySelector(".mp3").href = `${trackUrl}?format=mp3`;
   track.querySelector(".wav").href = `${trackUrl}?format=wav`;
+  track.querySelector(".volume").setAttribute("aria-label", `Volume of ${stem.name}`);
   track.querySelector(".absent").hidden = stem.present;
   return track;
 }
 
+// Closes the player that is open, because each one needs a lot of memory.
+let closeOpenPlayer = () => {};
+
+async function readFileSize(url) {
+  const response = await fetch(url, { headers: { Range: "bytes=0-0" } });
+  if (!response.ok) throw new Error(await readError(response));
+  return Number(response.headers.get("Content-Range").split("/")[1]);
+}
+
+function setUpPlayer(card, songUrl, song) {
+  const openButton = card.querySelector(".open-player");
+  const status = card.querySelector(".player-status");
+  const transport = card.querySelector(".transport");
+  const playButton = card.querySelector(".play");
+  const seekBar = card.querySelector(".seek");
+  const time = card.querySelector(".time");
+  // Almost silent tracks are left out to save memory.
+  const stems = song.stems.filter((stem) => stem.present).map((stem) => stem.name);
+  const rows = stems.map((stem) => card.querySelector(`[data-stem="${stem}"]`));
+  const trackUrl = (stem) => `${songUrl}/stems/${stem}?format=wav`;
+  let player = null;
+  let loading = null;
+  let isDragging = false;
+  openButton.hidden = stems.length === 0;
+
+  function showPosition() {
+    playButton.textContent = player.isPlaying ? "Pause" : "Play";
+    if (!isDragging) seekBar.value = player.position;
+    const position = isDragging ? Number(seekBar.value) : player.position;
+    time.textContent = `${formatTime(position)} / ${formatTime(player.duration)}`;
+  }
+
+  function followPlayback() {
+    if (!player?.isPlaying) return;
+    showPosition();
+    requestAnimationFrame(followPlayback);
+  }
+
+  function showMixer(isOpen) {
+    transport.hidden = !isOpen;
+    openButton.textContent = isOpen ? "Close player" : "Play tracks together";
+    for (const row of rows) {
+      row.querySelector(".mixer").hidden = !isOpen;
+      row.querySelector("audio").hidden = isOpen;
+      row.querySelector("audio").pause();
+      row.querySelector(".mute").setAttribute("aria-pressed", "false");
+      row.querySelector(".solo").setAttribute("aria-pressed", "false");
+      row.querySelector(".volume").value = 1;
+    }
+  }
+
+  function close() {
+    loading?.abort();
+    loading = null;
+    player?.close();
+    player = null;
+    status.textContent = "";
+    showMixer(false);
+    closeOpenPlayer = () => {};
+  }
+
+  async function open() {
+    closeOpenPlayer();
+    closeOpenPlayer = close;
+    const thisLoading = new AbortController();
+    loading = thisLoading;
+    openButton.textContent = "Cancel";
+    status.textContent = "Loading the tracks";
+    const newPlayer = new StemPlayer(new AudioContext({ sampleRate: SAMPLE_RATE }));
+    try {
+      const memory = (await readFileSize(trackUrl(stems[0]))) * MEMORY_PER_WAV_BYTE * stems.length;
+      const question = `This is a long song. Playing it needs about ${(memory / 1e9).toFixed(1)} GB of memory. Continue?`;
+      if (!thisLoading.signal.aborted && memory > LARGE_MEMORY_BYTES && !confirm(question)) close();
+      // One after the other, so that only one undecoded file is in memory.
+      for (const [index, stem] of stems.entries()) {
+        thisLoading.signal.throwIfAborted();
+        status.textContent = `Loading track ${index + 1} of ${stems.length}`;
+        await newPlayer.addTrack(stem, trackUrl(stem), thisLoading.signal);
+      }
+      thisLoading.signal.throwIfAborted();
+    } catch (error) {
+      newPlayer.close();
+      // A cancelled player was already closed and may have been opened again.
+      if (thisLoading.signal.aborted) return;
+      close();
+      status.textContent = `Could not load the tracks: ${error.message}`;
+      return;
+    }
+    loading = null;
+    player = newPlayer;
+    player.onEnded = showPosition;
+    status.textContent = "";
+    seekBar.max = player.duration;
+    showMixer(true);
+    showPosition();
+  }
+
+  openButton.addEventListener("click", () => (player || loading ? close() : open()));
+  playButton.addEventListener("click", () => {
+    if (player.isPlaying) player.pause();
+    else player.play();
+    showPosition();
+    followPlayback();
+  });
+  seekBar.addEventListener("input", () => {
+    isDragging = true;
+    showPosition();
+  });
+  seekBar.addEventListener("change", () => {
+    isDragging = false;
+    player.seek(Number(seekBar.value));
+    showPosition();
+  });
+
+  for (const row of rows) {
+    const { stem } = row.dataset;
+    const addToggle = (selector, property) => {
+      const button = row.querySelector(selector);
+      button.addEventListener("click", () => {
+        const isOn = button.getAttribute("aria-pressed") !== "true";
+        button.setAttribute("aria-pressed", String(isOn));
+        player.setTrack(stem, { [property]: isOn });
+      });
+    };
+    addToggle(".mute", "isMuted");
+    addToggle(".solo", "isSolo");
+    row.querySelector(".volume").addEventListener("input", (event) => {
+      player.setTrack(stem, { volume: Number(event.target.value) });
+    });
+  }
+  return close;
+}
+
+// Returns a function that releases the memory of the player.
 function showResults(card, songUrl, song) {
   const tracks = card.querySelector(".tracks");
   const downloadButton = card.querySelector(".download-selected");
@@ -132,6 +275,7 @@ function showResults(card, songUrl, song) {
     window.location.assign(`${songUrl}/archive?${query}`);
   });
   card.querySelector(".results").hidden = false;
+  return setUpPlayer(card, songUrl, song);
 }
 
 function addSong(id) {
@@ -140,6 +284,7 @@ function addSong(id) {
   const status = card.querySelector(".song-status");
   const progressBar = card.querySelector(".song-progress");
   const deleteButton = card.querySelector(".delete");
+  let closePlayer = () => {};
   songList.prepend(card);
 
   deleteButton.addEventListener("click", async () => {
@@ -149,6 +294,7 @@ function addSong(id) {
       const response = await fetch(songUrl, { method: "DELETE" });
       // 404 means that the song is already gone.
       if (!response.ok && response.status !== 404) throw new Error(await readError(response));
+      closePlayer();
       forgetSong(id);
       card.remove();
     } catch (error) {
@@ -176,7 +322,7 @@ function addSong(id) {
       progressBar.hidden = song.status !== "separating";
       progressBar.value = song.progress;
       status.classList.toggle("error", song.status === "failed");
-      if (song.status === "done") showResults(card, songUrl, song);
+      if (song.status === "done") closePlayer = showResults(card, songUrl, song);
       if (song.status === "done" || song.status === "failed") return;
     } catch {
       status.textContent = "Cannot reach the server. Trying again.";

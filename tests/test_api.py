@@ -167,6 +167,6 @@ def test_web_page_and_its_files_are_served(make_client):
     client = make_client()
     page = client.get("/")
     assert page.headers["content-type"].startswith("text/html")
-    for name in ("app.js", "style.css"):
+    for name in ("app.js", "player.js", "style.css"):
         assert name in page.text
         assert client.get(f"/{name}").status_code == 200
