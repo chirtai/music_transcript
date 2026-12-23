@@ -1,0 +1,89 @@
+# music_transcript
+
+> Status: in development. Only the environment and the model benchmark (milestone M0) are done.
+> Sections marked "planned" describe the design, not working features.
+
+## 1. Project overview
+
+A local web application that splits a song into separate tracks: vocals, piano, guitar,
+bass, drums, and `other` (everything else). It is for personal use on one computer.
+
+## 2. Problem statement
+
+A finished song mixes all instruments into one file. Listening to, practising with or
+remixing a single part requires separating that part from the mix.
+
+## 3. Main features
+
+Planned:
+
+- Upload an audio file (mp3, wav, flac, m4a, ogg).
+- Separate it into six tracks.
+- Mark tracks that are almost silent as probably absent from the song.
+- Listen to each track, and download chosen tracks as WAV, MP3 or a ZIP archive.
+
+Out of scope: YouTube links, sheet music or MIDI output, user accounts, public hosting.
+
+## 4. System architecture
+
+Planned modules in `src/stem_splitter/`:
+
+| Module | Responsibility |
+|---|---|
+| `config` | Paths, model name and limits |
+| `audio_io` | Validate and convert audio with FFmpeg |
+| `separator` | Run the separation model |
+| `analysis` | Measure the loudness of each track |
+| `jobs` | Queue jobs and track their status |
+| `api` | FastAPI endpoints and the web page |
+
+Data flow: upload, validate, convert to 44.1 kHz stereo WAV, separate, analyse, download.
+
+## 5. Folder structure
+
+```
+src/stem_splitter/   application code
+tests/               automated tests
+models/              model weights (not committed)
+data/                uploaded and generated audio (not committed)
+```
+
+## 6. Installation, run and test
+
+Requirements: Linux, [uv](https://docs.astral.sh/uv/) and FFmpeg. Windows has not been tested.
+
+```bash
+uv sync
+```
+
+There is no application or test suite to run yet.
+
+## 7. Example input and output
+
+To be added when the application produces output.
+
+## 8. Results
+
+Measured on an Intel Core i7-12700H (CPU only, 31 GB RAM) with a 24-second excerpt of
+"Let's Go Fishin'" by Karissa Hobbs, a sample track distributed by librosa.
+
+| Model | Processing time | Relative to audio length | Peak memory |
+|---|---|---|---|
+| BS-Roformer-SW | 87.5 s | 3.65x | 2.26 GB |
+| htdemucs_6s | 15.0 s | 0.62x | 1.51 GB |
+
+Each run was done once. Separation quality has not been evaluated yet.
+
+## 9. Limitations
+
+- The model always outputs the same six tracks. Other instruments, such as violin or
+  synthesizer, stay together in `other`.
+- Separation is imperfect: sounds can leak between tracks.
+- Processing is slow without a supported GPU.
+- The license of the model weights is unclear, so they are not included here. Check it
+  before any use beyond personal use.
+
+## 10. Future improvements
+
+- GPU acceleration.
+- A choice between a fast and a high-quality model.

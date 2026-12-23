@@ -1,0 +1,45 @@
+# AI usage declaration
+
+Updated after each module. Last update: milestone M0.
+
+## 1. Tools used
+
+- Claude Code with the Claude Opus 5.6 model.
+
+## 2. Main purpose
+
+Research, system design, code, tests and documentation, directed by the project author.
+
+## 3. Student contributions
+
+- Proposed the idea and wrote the requirements, including the five target tracks and the
+  download formats.
+- Chose a web interface built with FastAPI and HTML/JS.
+- Chose separation quality over speed.
+- Decided to leave out YouTube input.
+- Reviewed the plan and told the AI to implement it.
+- Chose the repository name and visibility, and approved the added `audioread` dependency.
+
+## 4. Important AI-generated components
+
+- The system design and module breakdown.
+- `pyproject.toml`, `.gitignore`, `README.md` and this file.
+- The scripts used to benchmark the two models (not included in the repository).
+
+## 5. Prompt purposes
+
+| Prompt | Purpose |
+|---|---|
+| 1 | Describe the system; request a plan, tech stack and functions |
+| 2 | Create the repository and documentation; implement, commit and push module by module |
+
+## 6. Student modifications
+
+None so far.
+
+## 7. Validation method
+
+- M0: ran both candidate models on a real 24-second excerpt. Checked that six tracks were
+  produced with the same length as the input, and measured time and memory.
+- M0: compared the SHA-256 of the BS-Roformer-SW weights with the digest published on GitHub.
+- Separation quality has not been validated by listening yet.
