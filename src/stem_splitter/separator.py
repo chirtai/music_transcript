@@ -1,73 +1,129 @@
-"""Separate a song into stems with a pretrained model."""
+"""Separate a song into stems with pretrained models."""
 
-import logging
+import gc
+from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING
 
-import numpy as np
 import soundfile as sf
 
-from stem_splitter.config import Settings
+from stem_splitter.config import (
+    HYPERACE_CHUNK,
+    QUALITY_PRESETS,
+    SW_CHUNK,
+    Quality,
+    Settings,
+)
+
+if TYPE_CHECKING:
+    import torch
 
 STEM_NAMES = ("vocals", "piano", "guitar", "bass", "drums", "other")
 
+# HyperACE takes this part of the time when both models run, measured on an
+# Intel Arc A370M.
+HYPERACE_TIME_SHARE = 0.57
+# The highest sample value that a 24-bit file can store.
+FULL_SCALE = 1 - 2**-23
+
 
 class SeparationError(Exception):
-    """The model did not produce the expected stems."""
-
-
-class SeparationBackend(Protocol):
-    """The part of the audio-separator API that this module relies on."""
-
-    def separate_numpy(
-        self, audio: np.ndarray, sample_rate: int
-    ) -> dict[str, np.ndarray]: ...
+    """The models did not produce usable stems."""
 
 
 class StemSeparator:
     """Split WAV files into one WAV file per stem."""
 
-    def __init__(
-        self, settings: Settings, backend: SeparationBackend | None = None
-    ) -> None:
+    def __init__(self, settings: Settings) -> None:
         self._settings = settings
-        self._backend = backend
 
-    def separate(self, wav_path: Path, output_dir: Path) -> dict[str, Path]:
-        """Write the stems of a WAV file and return their paths by stem name."""
-        # Loading takes seconds and may download the model, so wait until needed.
-        if self._backend is None:
-            self._backend = _load_backend(self._settings)
+    def separate(
+        self,
+        wav_path: Path,
+        output_dir: Path,
+        quality: Quality,
+        on_progress: Callable[[float], None],
+    ) -> dict[str, Path]:
+        """Write the stems of a 44.1 kHz stereo WAV file and return their paths.
 
-        audio, sample_rate = sf.read(wav_path, dtype="float32", always_2d=True)
-        stems = {
-            name.lower(): samples
-            for name, samples in self._backend.separate_numpy(audio, sample_rate).items()
-        }
-        missing = set(STEM_NAMES) - stems.keys()
-        if missing:
-            raise SeparationError(f"Missing stems: {', '.join(sorted(missing))}")
+        `on_progress` receives the finished fraction of the separation.
+        """
+        # Imported here because PyTorch is slow to load and the web server,
+        # which imports this module, does not need it.
+        import torch
+
+        samples, sample_rate = sf.read(wav_path, dtype="float32", always_2d=True)
+        song = torch.from_numpy(samples.T)
+        stems = self._run_models(song, quality, on_progress)
+
+        # Everything the models did not assign to a stem goes to "other", so
+        # the stems always add up to the song.
+        stems["other"] = song - sum(
+            stems[name] for name in STEM_NAMES if name != "other"
+        )
+        if not all(stem.isfinite().all() for stem in stems.values()):
+            raise SeparationError("The models returned invalid samples.")
+
+        # One gain for all stems keeps their balance.
+        peak = max(float(stem.abs().max()) for stem in stems.values())
+        gain = min(1.0, FULL_SCALE / peak) if peak > 0 else 1.0
 
         output_dir.mkdir(parents=True, exist_ok=True)
         paths = {}
         for name in STEM_NAMES:
             paths[name] = output_dir / f"{name}.wav"
-            sf.write(paths[name], stems[name], sample_rate, subtype="PCM_16")
+            sf.write(
+                paths[name], (stems[name] * gain).numpy().T, sample_rate, subtype="PCM_24"
+            )
         return paths
 
+    def _run_models(
+        self,
+        song: "torch.Tensor",
+        quality: Quality,
+        on_progress: Callable[[float], None],
+    ) -> dict[str, "torch.Tensor"]:
+        import torch
 
-def _load_backend(settings: Settings) -> SeparationBackend:
-    # Imported here because it loads PyTorch, which other modules do not need.
-    from audio_separator.separator import Separator
+        from stem_splitter import models
+        from stem_splitter.inference import run_model
 
-    settings.model_dir.mkdir(parents=True, exist_ok=True)
-    separator = Separator(
-        model_file_dir=str(settings.model_dir),
-        log_level=logging.WARNING,
-        # The default of 0.9 lowers loud stems separately, which would change
-        # their balance. At 1.0 only stems that would clip are lowered.
-        normalization_threshold=1.0,
-    )
-    # audio-separator downloads the model if needed and verifies its SHA-256.
-    separator.load_model(settings.model_filename)
-    return separator
+        preset = QUALITY_PRESETS[quality]
+        device = models.select_device()
+
+        vocals = None
+        sw_input = song
+        sw_progress_start = 0.0
+        if preset.uses_hyperace:
+            hyperace = models.load_hyperace(self._settings, device)
+            vocals = run_model(
+                hyperace,
+                song,
+                HYPERACE_CHUNK,
+                preset.overlap,
+                preset.passes,
+                lambda fraction: on_progress(HYPERACE_TIME_SHARE * fraction),
+            )[models.HYPERACE_STEMS.index("vocals")]
+            # The GPU has no room for both models.
+            del hyperace
+            gc.collect()
+            if device.type == "xpu":
+                torch.xpu.empty_cache()
+            sw_input = song - vocals
+            sw_progress_start = HYPERACE_TIME_SHARE
+
+        sw = models.load_sw(self._settings, device)
+        output = run_model(
+            sw,
+            sw_input,
+            SW_CHUNK,
+            preset.overlap,
+            preset.passes,
+            lambda fraction: on_progress(
+                sw_progress_start + (1 - sw_progress_start) * fraction
+            ),
+        )
+        stems = dict(zip(models.SW_STEMS, output, strict=True))
+        if vocals is not None:
+            stems["vocals"] = vocals
+        return stems

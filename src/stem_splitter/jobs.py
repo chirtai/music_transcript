@@ -14,7 +14,7 @@ from pathlib import Path
 
 from stem_splitter.analysis import detect_present_stems
 from stem_splitter.audio_io import AudioError, convert_to_wav, probe_audio, validate_audio
-from stem_splitter.config import Settings
+from stem_splitter.config import Quality, Settings
 from stem_splitter.separator import STEM_NAMES, StemSeparator
 
 logger = logging.getLogger(__name__)
@@ -78,7 +78,9 @@ SeparateFunction = Callable[[Settings, Path, Path], None]
 
 def separate_song(settings: Settings, wav_path: Path, output_dir: Path) -> None:
     """Load the model and separate one song. Runs in its own process."""
-    StemSeparator(settings).separate(wav_path, output_dir)
+    StemSeparator(settings).separate(
+        wav_path, output_dir, Quality.MEDIUM, on_progress=lambda fraction: None
+    )
 
 
 class JobManager:
