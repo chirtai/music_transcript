@@ -186,8 +186,8 @@ input[type="radio"], input[type="checkbox"] {
 }
 input[type="checkbox"]:hover { background: var(--button-hover); }
 input[type="checkbox"]:checked { border-color: var(--button-active); background: linear-gradient(var(--on-active), var(--on-active)) center / 50% 50% no-repeat var(--button-active); }
-.quality-option input { border-color: currentColor; background: none; }
-.quality-option input:checked { background: linear-gradient(currentColor, currentColor) center / 55% 55% no-repeat; }
+/* Invisible instead of removed, so the keyboard can still choose a quality. */
+.quality-option input { position: absolute; opacity: 0; pointer-events: none; }
 
 input[type="range"] {
   height: 1.5rem;
@@ -243,6 +243,7 @@ fieldset {
 }
 legend { padding: 0; margin-bottom: 1rem; font-size: 1.5rem; }
 .quality-option {
+  position: relative;
   display: grid;
   grid-template-columns: auto 1fr;
   align-content: start;
