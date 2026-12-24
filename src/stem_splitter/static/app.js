@@ -13,7 +13,7 @@ const STATUS_TEXT = {
 
 const QUALITY_TEXT = { low: "Low", medium: "Medium", high: "High" };
 // Processing time divided by the length of the song, measured on an Intel Arc A370M.
-const TIME_FACTORS = { low: 2.4, medium: 5.6, high: 17 };
+const TIME_FACTORS = { low: 2.5, medium: 6, high: 18 };
 
 const SAMPLE_RATE = 44100;
 // Decoded samples take 4 bytes and the samples in the WAV files 3 bytes.

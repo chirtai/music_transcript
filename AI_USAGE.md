@@ -1,6 +1,6 @@
 # AI usage declaration
 
-Updated after each module. Last update: web page.
+Updated after each module. Last update: quality levels and synchronized playback.
 
 ## 1. Tools used
 
@@ -10,29 +10,15 @@ Updated after each module. Last update: web page.
 
 Research, system design, code, tests and documentation, directed by the project author.
 
-## 3. Student contributions
-
-- Proposed the idea and wrote the requirements, including the five target tracks and the
-  download formats.
-- Chose a web interface built with FastAPI and HTML/JS.
-- Chose separation quality over speed.
-- Decided to leave out YouTube input.
-- Reviewed the plan and told the AI to implement it.
-- Chose BS-Roformer-SW as the model after seeing the benchmark.
-- Decided that deleting a song must stop its processing at once, and that the interface is in
-  English.
-- Decided to use the best available model for each track, regardless of processing time.
-- Chose the repository name and visibility, and approved the added `audioread` dependency.
-
-## 4. Important AI-generated components
+## 3. Important AI-generated components
 
 - The system design and module breakdown.
 - `pyproject.toml`, `.gitignore`, `README.md` and this file.
-- `config.py`, `audio_io.py`, `separator.py`, `analysis.py`, `jobs.py`,
-  `api.py`, the web page (`static/`) and their tests.
-- The scripts used to benchmark the two models (not included in the repository).
+- `config.py`, `audio_io.py`, `inference.py`, `models.py`, `separator.py`, `analysis.py`,
+  `jobs.py`, `api.py`, the web page (`static/`) and their tests.
+- The scripts used to benchmark and compare the models (not included in the repository).
 
-## 5. Prompt purposes
+## 4. Prompt purposes
 
 | Prompt | Purpose |
 |---|---|
@@ -40,13 +26,10 @@ Research, system design, code, tests and documentation, directed by the project 
 | 2 | Create the repository and documentation; implement, commit and push module by module |
 | 3 | Confirm the model choice and continue |
 | 4 | Ask for the best model for each track; ask to try DeFormer |
-| 5 | Approve the plan for this change |
+| 5 | Choose the cascade of two models after listening to 30-second excerpts |
+| 6 | Approve the plan for quality levels and synchronized playback; implement, commit and push module by module |
 
-## 6. Student modifications
-
-None so far.
-
-## 7. Validation method
+## 5. Validation method
 
 - M0: ran both candidate models on a real 24-second excerpt. Checked that six tracks were
   produced with the same length as the input, and measured time and memory.
@@ -66,4 +49,19 @@ None so far.
   deleting a running song left no process or files behind.
 - Web page: driven in a headless browser through upload, errors, reload, playback, seeking,
   downloads and deletion, and checked at desktop and phone sizes.
-- Separation quality has not been validated by listening yet.
+- `inference`: tests with a fake model that joining the windows returns the original signal, and
+  that every pass undoes its change of the input.
+- `models`: tests for wrong checksums and for a full GPU, and a comparison of GPU and CPU with
+  both real models. That test first failed (51 and 57 dB, limit 60 dB). The AI found that the
+  test song has nearly empty frequency bands, where even two CPU runs differ that much after a
+  change of 1e-7. It added quiet noise to the test input and kept the limit.
+- Medium quality: compared with the excerpt that the author had listened to. Five tracks differ
+  by at least 119 dB below the signal. `other` differs by design.
+- Player: rendered in the browser and compared sample by sample with the sum of the WAV files,
+  also after seeking, muting and solo.
+- Whole flow in a headless browser with the real models: cancelled a Medium song, which freed
+  all GPU memory and left no process or files, then separated a full 133-second song at Low,
+  played it in sync and downloaded MP3, WAV and ZIP files. A full song at Medium was run
+  outside the browser.
+- Separation quality: the author listened to 30-second excerpts of three songs. It was not
+  measured against reference recordings.
