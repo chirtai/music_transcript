@@ -14,6 +14,7 @@ from stem_splitter.config import (
     Quality,
     Settings,
 )
+from stem_splitter.preview import append_preview
 
 if TYPE_CHECKING:
     import torch
@@ -44,11 +45,13 @@ class StemSeparator:
         quality: Quality,
         use_cpu: bool,
         on_progress: Callable[[float], None],
+        preview_dir: Path | None = None,
     ) -> dict[str, Path]:
         """Write the stems of a 44.1 kHz stereo WAV file and return their paths.
 
         With `use_cpu` the CPU works next to the GPU, if there is one.
-        `on_progress` receives the finished fraction of the separation.
+        `on_progress` receives the finished fraction of the separation. While the
+        last model runs, the finished start of each stem is kept in `preview_dir`.
         """
         # Imported here because PyTorch is slow to load and the web server,
         # which imports this module, does not need it.
@@ -56,15 +59,21 @@ class StemSeparator:
 
         samples, sample_rate = sf.read(wav_path, dtype="float32", always_2d=True)
         song = torch.from_numpy(samples.T)
-        stems = self._run_models(song, quality, use_cpu, on_progress)
 
-        # Everything the models did not assign to a stem goes to "other", so
-        # the stems always add up to the song.
-        stems["other"] = song - sum(
-            stems[name] for name in STEM_NAMES if name != "other"
+        def write_preview(start: int, part: dict[str, "torch.Tensor"]) -> None:
+            end = start + part["other"].shape[-1]
+            stems = _complete_stems(song[:, start:end], part)
+            # The gain below is not known yet, so loud songs can be louder here.
+            append_preview(
+                preview_dir, {name: stem.numpy().T for name, stem in stems.items()}
+            )
+
+        stems = _complete_stems(
+            song,
+            self._run_models(
+                song, quality, use_cpu, on_progress, write_preview if preview_dir else None
+            ),
         )
-        if not all(stem.isfinite().all() for stem in stems.values()):
-            raise SeparationError("The models returned invalid samples.")
 
         # One gain for all stems keeps their balance.
         peak = max(float(stem.abs().max()) for stem in stems.values())
@@ -85,6 +94,7 @@ class StemSeparator:
         quality: Quality,
         use_cpu: bool,
         on_progress: Callable[[float], None],
+        on_ready: Callable[[int, dict[str, "torch.Tensor"]], None] | None,
     ) -> dict[str, "torch.Tensor"]:
         import torch
 
@@ -117,6 +127,12 @@ class StemSeparator:
             sw_input = song - vocals
             sw_progress_start = HYPERACE_TIME_SHARE
 
+        def name_stems(start: int, output: "torch.Tensor") -> dict[str, "torch.Tensor"]:
+            stems = dict(zip(models.SW_STEMS, output, strict=True))
+            if vocals is not None:
+                stems["vocals"] = vocals[:, start : start + output.shape[-1]]
+            return stems
+
         sw = [models.load_sw(self._settings, device) for device in devices]
         output = run_model(
             sw,
@@ -127,8 +143,21 @@ class StemSeparator:
             lambda fraction: on_progress(
                 sw_progress_start + (1 - sw_progress_start) * fraction
             ),
+            on_ready and (lambda start, part: on_ready(start, name_stems(start, part))),
         )
-        stems = dict(zip(models.SW_STEMS, output, strict=True))
-        if vocals is not None:
-            stems["vocals"] = vocals
-        return stems
+        return name_stems(0, output)
+
+
+def _complete_stems(
+    song: "torch.Tensor", stems: dict[str, "torch.Tensor"]
+) -> dict[str, "torch.Tensor"]:
+    """Replace "other" and check the samples.
+
+    Everything the models did not assign to a stem goes to "other", so the stems
+    always add up to the song.
+    """
+    named = {name: stems[name] for name in STEM_NAMES if name != "other"}
+    completed = {**named, "other": song - sum(named.values())}
+    if not all(stem.isfinite().all() for stem in completed.values()):
+        raise SeparationError("The models returned invalid samples.")
+    return completed

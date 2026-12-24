@@ -2,6 +2,7 @@ import io
 import time
 import zipfile
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -177,3 +178,36 @@ def test_web_page_and_its_files_are_served(make_client):
     for name in ("app.js", "player.js", "style.css"):
         assert name in page.text
         assert client.get(f"/{name}").status_code == 200
+
+
+def test_ready_part_can_be_played_before_the_job_is_done(make_client, make_tone):
+    client = make_client(fake_separation.write_first_half)
+    job = upload(client, make_tone(seconds=2)).json()
+    url = f"/api/jobs/{job['id']}"
+    deadline = time.monotonic() + 10
+    while job["ready_samples"] == 0:
+        assert time.monotonic() < deadline, job
+        time.sleep(0.02)
+        job = client.get(url).json()
+    assert (job["ready_samples"], job["total_samples"]) == (44100, 88200)
+
+    part = {"start": 0, "stop": 44100}
+    samples = np.frombuffer(client.get(f"{url}/stems/bass/samples", params=part).content, "<f4")
+    assert samples.shape == (2 * 44100,)
+    peaks = client.get(f"{url}/stems/bass/peaks", params=part).json()
+    assert len(peaks) == 10
+    assert max(peaks) == pytest.approx(np.abs(samples).max(), abs=1e-3)
+
+    later = {"start": 44100, "stop": 44101}
+    assert client.get(f"{url}/stems/bass/samples", params=later).status_code == 409
+    assert client.get(f"{url}/stems/bass").status_code == 409
+
+
+@pytest.mark.parametrize("start, stop", [(-1, 5), (5, 5), (6, 5), (0, 61 * 44100), ("a", 5)])
+def test_invalid_part_is_rejected(make_client, make_tone, start, stop):
+    client = make_client()
+    job = finished_job(client, make_tone())
+    response = client.get(
+        f"/api/jobs/{job['id']}/stems/bass/samples", params={"start": start, "stop": stop}
+    )
+    assert response.status_code == 422

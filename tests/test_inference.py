@@ -120,3 +120,72 @@ def test_error_in_one_model_stops_all(broken_index):
     with pytest.raises(RuntimeError, match="model crashed"):
         run_model(models, noise(50_000), 1000, 1, 1, ignore_progress)
     assert len(windows_after_error) <= 1
+
+
+@pytest.mark.parametrize("samples", [1, 500, 8000, 30_001])
+@pytest.mark.parametrize("passes, model_count", [(1, 1), (3, 1), (3, 2)])
+def test_ready_parts_join_to_the_result(samples, passes, model_count):
+    def model(window):
+        # Makes two models finish their windows out of order.
+        time.sleep(0.002 * float(window.abs().max() % 0.1 > 0.05))
+        return torch.stack([window, window**2])
+
+    parts = []
+
+    def on_ready(start, part):
+        assert start == sum(earlier.shape[-1] for earlier in parts)
+        parts.append(part.clone())
+
+    stems = run_model(
+        [model] * model_count, noise(samples), 2000, 4, passes, ignore_progress, on_ready
+    )
+    # Equal, not only close: a part must not change after it was reported.
+    assert torch.equal(torch.cat(parts, dim=-1), stems)
+
+
+@pytest.mark.parametrize("passes", [1, 3])
+def test_start_is_ready_as_soon_as_its_windows_are_finished(passes):
+    window_count = 0
+    ready = []
+
+    def model(window):
+        nonlocal window_count
+        window_count += 1
+        return window[None]
+
+    run_model(
+        [model], noise(100_000), 4000, 4, passes, ignore_progress,
+        lambda start, part: ready.append((window_count, part.shape[-1])),
+    )
+    # Four windows cover each sample, then every window completes one step.
+    assert ready[:3] == [(4 * passes, 1000), (5 * passes, 1000), (6 * passes, 1000)]
+
+
+def test_part_after_an_unfinished_window_is_not_ready():
+    slow_has_started = threading.Event()
+    others_are_finished = threading.Event()
+    fast_windows = []
+    ready = []
+    ready_before_the_end = None
+
+    def fast(window):
+        nonlocal ready_before_the_end
+        # The fast model has the first window, so the slow one gets the second.
+        assert slow_has_started.wait(5)
+        fast_windows.append(window)
+        if len(fast_windows) == 9:
+            ready_before_the_end = sum(ready)
+            others_are_finished.set()
+        return window[None]
+
+    def slow(window):
+        slow_has_started.set()
+        assert others_are_finished.wait(5)
+        return window[None]
+
+    run_model(
+        [fast, slow], noise(10_000), 1000, 1, 1, ignore_progress,
+        lambda start, part: ready.append(part.shape[-1]),
+    )
+    assert ready_before_the_end == 1000
+    assert sum(ready) == 10_000

@@ -11,11 +11,13 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
+import numpy as np
 from fastapi import (
     Depends,
     FastAPI,
     Form,
     HTTPException,
+    Query,
     Request,
     Response,
     UploadFile,
@@ -26,7 +28,8 @@ from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.staticfiles import StaticFiles
 
-from stem_splitter.audio_io import AudioError, encode_mp3
+from stem_splitter.analysis import measure_peaks
+from stem_splitter.audio_io import SAMPLE_RATE, AudioError, encode_mp3
 from stem_splitter.config import Quality, Settings
 from stem_splitter.jobs import (
     Job,
@@ -40,6 +43,10 @@ from stem_splitter.separator import STEM_NAMES
 
 COPY_CHUNK_BYTES = 1024 * 1024
 STATIC_DIR = Path(__file__).parent / "static"
+# Longest part of a track in one response, because it is held in memory.
+MAX_PART_SAMPLES = 60 * SAMPLE_RATE
+# The page draws ten bars for each second.
+PEAK_BLOCK_SAMPLES = SAMPLE_RATE // 10
 
 StemName = StrEnum("StemName", {name.upper(): name for name in STEM_NAMES})
 
@@ -69,6 +76,9 @@ class JobView(BaseModel):
     elapsed_seconds: float
     progress: float
     remaining_seconds: float | None
+    # Both at 44.1 kHz. The ready samples can be played before the job is done.
+    total_samples: int
+    ready_samples: int
     stems: list[StemView]
 
     @classmethod
@@ -85,6 +95,8 @@ class JobView(BaseModel):
             elapsed_seconds=round(job.elapsed_seconds, 1),
             progress=round(job.progress, 3),
             remaining_seconds=None if remaining is None else round(remaining, 1),
+            total_samples=job.total_samples,
+            ready_samples=job.ready_samples,
             stems=[
                 StemView(name=name, present=present)
                 for name, present in job.present_stems.items()
@@ -115,6 +127,23 @@ def get_finished_job(job: Annotated[Job, Depends(get_job)]) -> Job:
 
 
 FinishedJob = Annotated[Job, Depends(get_finished_job)]
+
+
+def read_part(
+    job: Annotated[Job, Depends(get_job)],
+    stem: StemName,
+    start: Annotated[int, Query(ge=0)],
+    stop: Annotated[int, Query(ge=1)],
+) -> np.ndarray:
+    """Return the samples of a track from start to stop, if they are ready."""
+    if not 0 < stop - start <= MAX_PART_SAMPLES:
+        raise HTTPException(422, "Invalid part of the track.")
+    if stop > job.ready_samples:
+        raise HTTPException(409, "This part is not ready.")
+    return job.read_samples(stem, start, stop)
+
+
+TrackPart = Annotated[np.ndarray, Depends(read_part)]
 
 
 def create_app(
@@ -173,6 +202,15 @@ def create_app(
             media_type=MEDIA_TYPES[format],
             filename=_download_name(job, stem, format),
         )
+
+    @app.get("/api/jobs/{job_id}/stems/{stem}/samples")
+    def read_samples(part: TrackPart) -> Response:
+        """Send interleaved stereo samples as 32-bit little-endian floats."""
+        return Response(part.astype("<f4").tobytes(), media_type="application/octet-stream")
+
+    @app.get("/api/jobs/{job_id}/stems/{stem}/peaks")
+    def read_peaks(part: TrackPart) -> list[float]:
+        return measure_peaks(part, PEAK_BLOCK_SAMPLES)
 
     @app.get("/api/jobs/{job_id}/archive")
     def read_archive(

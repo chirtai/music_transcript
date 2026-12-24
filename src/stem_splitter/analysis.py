@@ -24,6 +24,16 @@ def measure_loudness(path: Path) -> float:
     return 10 * math.log10(loudest_mean_square)
 
 
+def measure_peaks(samples: np.ndarray, block: int) -> list[float]:
+    """Return the highest absolute value in each block of samples [samples, 2]."""
+    if len(samples) == 0:
+        return []
+    starts = np.arange(0, len(samples), block)
+    peaks = np.maximum.reduceat(np.abs(samples).max(axis=1), starts)
+    # Three decimals are finer than a pixel on the page.
+    return [round(float(peak), 3) for peak in peaks]
+
+
 def detect_present_stems(
     stems: dict[str, Path], threshold_dbfs: float
 ) -> dict[str, bool]:

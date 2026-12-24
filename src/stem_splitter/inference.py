@@ -2,7 +2,7 @@
 
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 
@@ -73,13 +73,16 @@ def run_model(
     overlap: int,
     passes: int,
     on_progress: Callable[[float], None],
+    on_ready: Callable[[int, torch.Tensor], None] | None = None,
 ) -> torch.Tensor:
     """Separate audio [2, samples] into [stems, 2, samples].
 
     `models` are copies of one model, for example on the GPU and on the CPU. They
     share the windows and run at the same time. The fastest one must be first.
     `chunk` is the window length in samples and `overlap` is how many windows
-    cover each sample. `on_progress` receives the finished fraction.
+    cover each sample. `on_progress` receives the finished fraction. `on_ready`
+    receives each part of the result as soon as it is final, in order and with
+    the position of its first sample.
     """
     if not 1 <= passes <= len(PASS_CHANGES):
         raise ValueError(f"passes must be from 1 to {len(PASS_CHANGES)}")
@@ -99,11 +102,29 @@ def run_model(
     for start in starts:
         weights[start : start + chunk] += fade
 
-    windows = [(change, start) for change in PASS_CHANGES[:passes] for start in starts]
+    # All passes over one place come before the next place, so that the start of
+    # the song is ready early.
+    windows = [(change, start) for start in starts for change in PASS_CHANGES[:passes]]
     queue = _WindowQueue(windows, len(models))
     result_lock = threading.Lock()
     total = None
     finished = 0
+    unfinished_windows = Counter(start for _, start in windows)
+    inside = slice(left, left + length)
+    ready_end = left
+
+    def average(part: slice) -> torch.Tensor:
+        return total[..., part] / (weights[part] * passes)
+
+    def report_ready_part() -> None:
+        nonlocal ready_end
+        # Windows do not always finish in order when there are several models.
+        # Nothing after the start of an unfinished window is final.
+        end = min(+unfinished_windows, default=inside.stop)
+        end = min(end, inside.stop)
+        if end > ready_end:
+            on_ready(ready_end - left, average(slice(ready_end, end)))
+            ready_end = end
 
     def work(model_index: int) -> None:
         nonlocal total, finished
@@ -118,6 +139,9 @@ def run_model(
                         total = torch.zeros(*stems.shape[:-1], padded.shape[-1])
                     total[..., start : start + chunk] += stems * fade
                     finished += 1
+                    unfinished_windows[start] -= 1
+                    if on_ready is not None:
+                        report_ready_part()
                     on_progress(finished / len(windows))
         except BaseException:
             queue.clear()
@@ -128,5 +152,4 @@ def run_model(
     for future in futures:
         future.result()
 
-    inside = slice(left, left + length)
-    return total[..., inside] / (weights[inside] * passes)
+    return average(inside)

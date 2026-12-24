@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from stem_splitter.analysis import detect_present_stems, measure_loudness
+from stem_splitter.analysis import detect_present_stems, measure_loudness, measure_peaks
 
 RATE = 44100
 
@@ -47,3 +47,12 @@ def test_detect_present_stems(write_wav):
     assert detect_present_stems(stems, threshold_dbfs=-60) == {
         "vocals": True, "guitar": False, "piano": False,
     }
+
+
+def test_peaks_show_where_the_sound_is():
+    samples = np.zeros((1050, 2))
+    samples[250, 1] = -0.5
+    samples[1049, 0] = 0.25
+    peaks = measure_peaks(samples, 100)
+    assert peaks == [0, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0.25]
+    assert measure_peaks(samples[:0], 100) == []

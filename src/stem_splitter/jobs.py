@@ -13,14 +13,20 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
 
+import numpy as np
+import soundfile as sf
+
 from stem_splitter.analysis import detect_present_stems
 from stem_splitter.audio_io import AudioError, convert_to_wav, probe_audio, validate_audio
 from stem_splitter.config import Quality, Settings
+from stem_splitter.preview import count_preview_samples, read_preview
 from stem_splitter.separator import STEM_NAMES, StemSeparator
 
 logger = logging.getLogger(__name__)
 
 CANCEL_CHECK_SECONDS = 0.2
+# Directory next to the stems with the part that is already separated.
+PREVIEW_DIR_NAME = "preview"
 
 
 class JobStatus(StrEnum):
@@ -53,6 +59,8 @@ class Job:
     finished_at: float | None = None
     # Finished fraction of the separation, which takes almost all of the time.
     progress: float = 0.0
+    # Length of the song at 44.1 kHz, or 0 until it was converted.
+    total_samples: int = 0
     separation_started_at: float | None = None
     expected_separation_end: float | None = None
     cancelled: threading.Event = field(default_factory=threading.Event, repr=False)
@@ -64,6 +72,32 @@ class Job:
     @property
     def stems_dir(self) -> Path:
         return self.directory / "stems"
+
+    @property
+    def preview_dir(self) -> Path:
+        return self.directory / PREVIEW_DIR_NAME
+
+    @property
+    def has_final_stems(self) -> bool:
+        return self.status in (JobStatus.ANALYZING, JobStatus.DONE)
+
+    @property
+    def ready_samples(self) -> int:
+        """How many samples from the start can already be played."""
+        if self.has_final_stems:
+            return self.total_samples
+        if self.status is not JobStatus.SEPARATING:
+            return 0
+        return count_preview_samples(self.preview_dir, STEM_NAMES)
+
+    def read_samples(self, stem: str, start: int, stop: int) -> np.ndarray:
+        """Return samples [stop - start, 2] of a stem. They must be ready."""
+        if not self.has_final_stems:
+            return read_preview(self.preview_dir, stem, start, stop)
+        samples, _ = sf.read(
+            self.stem_path(stem), start=start, stop=stop, dtype="float32", always_2d=True
+        )
+        return samples
 
     @property
     def elapsed_seconds(self) -> float:
@@ -126,7 +160,14 @@ def separate_song(
     def report(fraction: float) -> None:
         progress.value = fraction
 
-    StemSeparator(settings).separate(wav_path, output_dir, quality, use_cpu, report)
+    StemSeparator(settings).separate(
+        wav_path,
+        output_dir,
+        quality,
+        use_cpu,
+        report,
+        output_dir.with_name(PREVIEW_DIR_NAME),
+    )
 
 
 class JobManager:
@@ -211,6 +252,7 @@ class JobManager:
         self._advance(job, JobStatus.CONVERTING)
         wav_path = job.directory / "input.wav"
         convert_to_wav(job.source_path, wav_path)
+        job.total_samples = sf.info(wav_path).frames
 
         self._advance(job, JobStatus.SEPARATING)
         self._separate_in_process(job, wav_path)
@@ -222,6 +264,7 @@ class JobManager:
         )
         wav_path.unlink()
         job.source_path.unlink()
+        shutil.rmtree(job.preview_dir, ignore_errors=True)
 
     def _separate_in_process(self, job: Job, wav_path: Path) -> None:
         # A running model cannot be interrupted inside a thread, but a process

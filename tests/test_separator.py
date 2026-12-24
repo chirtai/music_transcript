@@ -6,6 +6,7 @@ import torch
 
 from stem_splitter import models, separator
 from stem_splitter.config import Quality, Settings
+from stem_splitter.preview import count_preview_samples, read_preview
 from stem_splitter.separator import STEM_NAMES, SeparationError, StemSeparator
 
 # How much of its input each fake SW stem contains.
@@ -158,3 +159,32 @@ def test_real_models_split_a_short_song(monkeypatch, tmp_path):
     # This part of the song has singing and drums.
     level = {name: np.sqrt(np.mean(stem**2)) for name, stem in stems.items()}
     assert min(level["vocals"], level["drums"]) > 0.01
+
+
+@pytest.mark.parametrize("quality", Quality)
+def test_preview_has_the_same_samples_as_the_stems(calls, make_song, tmp_path, quality):
+    StemSeparator(Settings()).separate(
+        make_song(), tmp_path / "out", quality, False, lambda fraction: None, tmp_path / "preview"
+    )
+    for name in STEM_NAMES:
+        stem = sf.read(tmp_path / "out" / f"{name}.wav")[0]
+        preview = read_preview(tmp_path / "preview", name, 0, len(stem))
+        np.testing.assert_allclose(preview, stem, atol=1e-6)
+
+
+def test_preview_grows_only_while_the_last_model_runs(calls, monkeypatch, make_song, tmp_path):
+    monkeypatch.setattr(separator, "HYPERACE_CHUNK", 800)
+    monkeypatch.setattr(separator, "SW_CHUNK", 800)
+    ready = []
+
+    def record(fraction):
+        ready.append((fraction, count_preview_samples(tmp_path / "preview", STEM_NAMES)))
+
+    StemSeparator(Settings()).separate(
+        make_song(), tmp_path / "out", Quality.MEDIUM, False, record, tmp_path / "preview"
+    )
+    first_model = [count for fraction, count in ready if fraction <= separator.HYPERACE_TIME_SHARE]
+    last_model = [count for fraction, count in ready if fraction > separator.HYPERACE_TIME_SHARE]
+    assert set(first_model) == {0}
+    assert last_model == sorted(last_model)
+    assert 0 < last_model[len(last_model) // 2] < last_model[-1] == 4410

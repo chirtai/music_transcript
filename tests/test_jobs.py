@@ -1,7 +1,9 @@
 import os
 import time
 
+import numpy as np
 import pytest
+import soundfile as sf
 
 import fake_separation
 from stem_splitter import jobs
@@ -161,3 +163,22 @@ def test_cleanup_removes_only_old_jobs(settings):
     cleanup_old_jobs(settings)
     assert not old.exists()
     assert new.exists()
+
+
+def test_first_half_can_be_read_while_the_rest_is_separated(make_manager, make_tone):
+    manager = make_manager(fake_separation.write_first_half)
+    job = manager.submit(make_tone(seconds=2), "a.wav")
+    wait_until(lambda: job.ready_samples > 0)
+    assert (job.ready_samples, job.total_samples) == (44100, 88200)
+    assert np.abs(job.read_samples("bass", 100, 1100)).max() > 0.05
+
+    assert manager.delete(job.id)
+    wait_until(lambda: not job.directory.exists())
+
+
+def test_all_samples_are_ready_after_the_separation(make_manager, make_tone):
+    job = make_manager().submit(make_tone(seconds=2), "a.wav")
+    wait_until(lambda: job.status.is_final)
+    assert job.ready_samples == job.total_samples == 88200
+    stem, _ = sf.read(job.stem_path("drums"), dtype="float32")
+    np.testing.assert_array_equal(job.read_samples("drums", 500, 900), stem[500:900])
