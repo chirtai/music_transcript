@@ -1,4 +1,5 @@
 import io
+import re
 import time
 import zipfile
 
@@ -175,8 +176,13 @@ def test_web_page_and_its_files_are_served(make_client):
     client = make_client()
     page = client.get("/")
     assert page.headers["content-type"].startswith("text/html")
-    for name in ("app.js", "player.js", "style.css"):
+    for name in ("app.js", "listen.js", "player.js", "style.css", "waveform.js"):
         assert name in page.text
+        assert client.get(f"/{name}").status_code == 200
+    # The page also uses the font Venusian, which must not be in the repository.
+    fonts = re.findall(r'url\("(fonts/plus-.+?)"\)', client.get("/style.css").text)
+    assert len(fonts) == 3
+    for name in fonts:
         assert client.get(f"/{name}").status_code == 200
 
 

@@ -1,6 +1,6 @@
 # AI usage declaration
 
-Updated after each module. Last update: using the CPU next to the GPU.
+Updated after each module. Last update: new page, and listening during the separation.
 
 ## 1. Tools used
 
@@ -15,7 +15,7 @@ Research, system design, code, tests and documentation, directed by the project 
 - The system design and module breakdown.
 - `pyproject.toml`, `.gitignore`, `README.md` and this file.
 - `config.py`, `audio_io.py`, `inference.py`, `models.py`, `separator.py`, `analysis.py`,
-  `jobs.py`, `api.py`, the web page (`static/`) and their tests.
+  `preview.py`, `jobs.py`, `api.py`, the web page (`static/`) and their tests.
 - The scripts used to benchmark and compare the models (not included in the repository).
 
 ## 4. Prompt purposes
@@ -29,6 +29,9 @@ Research, system design, code, tests and documentation, directed by the project 
 | 5 | Choose the cascade of two models after listening to 30-second excerpts |
 | 6 | Approve the plan for quality levels and synchronized playback; implement, commit and push module by module |
 | 7 | Approve using the CPU next to the GPU, as an option on the page; measure a full song |
+| 8 | Redesign the page in the style of three screenshots chosen by the author; choose waveforms, one song at a time, the font and keyboard shortcuts |
+| 9 | Add listening to the part that is already separated; decide not to split the song into sections |
+| 10 | Change the page to a cyberpunk style with glitch effects, a given font and given colors; open the tracks directly after "Split song", with the progress above them |
 
 ## 5. Validation method
 
@@ -58,8 +61,16 @@ Research, system design, code, tests and documentation, directed by the project 
   change of 1e-7. It added quiet noise to the test input and kept the limit.
 - Medium quality: compared with the excerpt that the author had listened to. Five tracks differ
   by at least 119 dB below the signal. `other` differs by design.
-- Player: rendered in the browser and compared sample by sample with the sum of the WAV files,
-  also after seeking, muting and solo.
+- Player: rendered in the browser and compared sample by sample with the sum of the tracks. After
+  the change to blocks, random samples in blocks of uneven length were joined with an error of
+  3e-8, also when starting inside a block.
+- Listening during the separation: tests that the parts join to exactly the final result, that a
+  part never changes after it was reported, that nothing after an unfinished window is reported
+  and that the page cannot read past the finished part.
+- New page: driven in a headless browser with a simulated separation through all screens,
+  dropping a file, invalid and failing songs, cancelling, reload, catching up with the separation,
+  all keyboard shortcuts and downloads. Checked at desktop and phone sizes and with a song of
+  15 minutes.
 - Whole flow in a headless browser with the real models: cancelled a Medium song, which freed
   all GPU memory and left no process or files, then separated a full 133-second song at Low,
   played it in sync and downloaded MP3, WAV and ZIP files. A full song at Medium was run

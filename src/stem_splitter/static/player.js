@@ -8,75 +8,115 @@ const VOLUME_FADE_SECONDS = 0.01;
 /**
  * Plays several tracks from one clock, so they cannot drift apart.
  *
- * The decoded tracks stay in memory until close() is called.
+ * The tracks are added in blocks, also while they play. Positions inside this
+ * class are whole samples, so that the blocks join without a gap.
  */
 class StemPlayer {
-  constructor(context) {
+  constructor(context, trackNames, totalSamples) {
     this.context = context;
-    this.tracks = new Map();
-    this.duration = 0;
+    this.totalSamples = totalSamples;
+    this.blocks = []; // Each one has a start, an end and a buffer for each track.
     this.isPlaying = false;
-    this.onEnded = () => {};
-    this.offset = 0; // Position at which playback starts or was paused.
+    this.onStop = () => {};
+    this.offset = 0; // Sample at which playback starts or was paused.
     this.startTime = 0; // Context time that belongs to the offset.
-    this.sources = [];
+    this.sources = new Set();
+    this.lastSource = null; // Its end is the end of everything scheduled.
+    this.tracks = new Map();
+    for (const name of trackNames) {
+      const gain = context.createGain();
+      gain.connect(context.destination);
+      this.tracks.set(name, { gain, volume: 1, isMuted: false, isSolo: false });
+    }
   }
 
-  async addTrack(name, url, signal) {
-    const response = await fetch(url, { signal });
-    if (!response.ok) throw new Error(`The track could not be loaded (${response.status}).`);
-    const buffer = await this.context.decodeAudioData(await response.arrayBuffer());
-    const gain = this.context.createGain();
-    gain.connect(this.context.destination);
-    this.tracks.set(name, { buffer, gain, volume: 1, isMuted: false, isSolo: false });
-    this.duration = Math.max(this.duration, buffer.duration);
+  /** End of the blocks that were added so far. */
+  get loadedSamples() {
+    return this.blocks.at(-1)?.end ?? 0;
   }
 
+  /** Position in seconds. */
   get position() {
+    return this.positionInSamples / this.context.sampleRate;
+  }
+
+  get positionInSamples() {
     if (!this.isPlaying) return this.offset;
     const played = Math.max(0, this.context.currentTime - this.startTime);
-    return Math.min(this.offset + played, this.duration);
+    const position = this.offset + Math.round(played * this.context.sampleRate);
+    return Math.min(position, this.loadedSamples);
   }
 
+  /** Append a block. `buffers` maps the name of each track to an AudioBuffer. */
+  addBlock(buffers) {
+    const start = this.loadedSamples;
+    const [{ length }] = buffers.values();
+    const block = { start, end: start + length, buffers };
+    this.blocks.push(block);
+    // A block that comes too late is played after the pause at the old end.
+    if (this.isPlaying && this.timeOf(start) > this.context.currentTime) this.schedule(block);
+  }
+
+  timeOf(sample) {
+    return this.startTime + (sample - this.offset) / this.context.sampleRate;
+  }
+
+  schedule(block) {
+    const skipped = Math.max(0, this.offset - block.start);
+    let source;
+    for (const [name, buffer] of block.buffers) {
+      source = this.context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(this.tracks.get(name).gain);
+      source.start(this.timeOf(block.start + skipped), skipped / this.context.sampleRate);
+      this.sources.add(source);
+      source.addEventListener("ended", ({ target }) => {
+        this.sources.delete(target);
+        if (target === this.lastSource) this.stopAtEnd();
+      });
+    }
+    this.lastSource = source;
+  }
+
+  /** Start playing. Returns false if nothing is loaded after the position. */
   play() {
-    if (this.isPlaying) return;
-    if (this.offset >= this.duration) this.offset = 0;
+    if (this.isPlaying) return true;
+    if (this.offset >= this.totalSamples) this.offset = 0;
+    if (this.offset >= this.loadedSamples) return false;
     // Browsers may suspend a context that was not created by a click.
     this.context.resume?.();
-    this.startTime = this.context.currentTime + START_DELAY_SECONDS;
-    this.sources = [...this.tracks.values()].map(({ buffer, gain }) => {
-      const source = this.context.createBufferSource();
-      source.buffer = buffer;
-      source.connect(gain);
-      source.start(this.startTime, this.offset);
-      return source;
-    });
+    const { currentTime, sampleRate } = this.context;
+    // Starting between two samples would make the browser resample the audio.
+    this.startTime = Math.ceil((currentTime + START_DELAY_SECONDS) * sampleRate) / sampleRate;
+    for (const block of this.blocks) {
+      if (block.end > this.offset) this.schedule(block);
+    }
     this.isPlaying = true;
+    return true;
+  }
 
-    const [firstSource] = this.sources;
-    firstSource.addEventListener("ended", () => {
-      // Pausing and seeking also end the sources, but replace the list first.
-      if (this.sources[0] !== firstSource) return;
-      this.pause();
-      this.offset = 0;
-      this.onEnded();
-    });
+  stopAtEnd() {
+    this.pause();
+    this.offset = this.loadedSamples >= this.totalSamples ? 0 : this.loadedSamples;
+    this.onStop();
   }
 
   pause() {
     if (!this.isPlaying) return;
-    this.offset = this.position;
+    this.offset = this.positionInSamples;
     this.isPlaying = false;
-    const endedSources = this.sources;
-    this.sources = [];
-    for (const source of endedSources) source.stop();
+    this.lastSource = null;
+    for (const source of this.sources) source.stop();
+    this.sources.clear();
   }
 
+  /** Move to a position in seconds, but not past the loaded part. */
   seek(seconds) {
     const wasPlaying = this.isPlaying;
     this.pause();
-    this.offset = Math.min(Math.max(seconds, 0), this.duration);
-    if (wasPlaying) this.play();
+    const sample = Math.round(seconds * this.context.sampleRate);
+    this.offset = Math.min(Math.max(sample, 0), this.loadedSamples);
+    if (wasPlaying && !this.play()) this.onStop();
   }
 
   /** Change the volume, isMuted or isSolo of a track. */
@@ -93,7 +133,7 @@ class StemPlayer {
 
   async close() {
     this.pause();
-    this.tracks.clear();
+    this.blocks = [];
     await this.context.close();
   }
 }

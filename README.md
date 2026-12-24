@@ -14,12 +14,14 @@ remixing a single part requires separating that part from the mix.
 
 ## 3. Main features
 
-- Upload an audio file (mp3, wav, flac, m4a, ogg).
+- Drop or select an audio file (mp3, wav, flac, m4a, ogg).
 - Choose one of three quality levels, with a time estimate for the song.
 - Use the CPU next to the GPU to finish sooner (optional, off by default).
 - Separate it into six tracks, with the percentage and the remaining time shown.
 - Mark tracks that are almost silent as probably absent from the song.
-- Play the tracks in sync, with mute, solo and volume for each one.
+- See the waveform of each track and play the tracks in sync, with mute, solo and volume for each.
+- Listen to the finished start of the song while the rest is still being separated.
+- Control playback with the keyboard.
 - Download chosen tracks as WAV (24-bit), MP3 or a ZIP archive.
 
 Out of scope: YouTube links, sheet music or MIDI output, user accounts, public hosting.
@@ -35,7 +37,8 @@ Modules in `src/stem_splitter/`:
 | `inference` | Run a model over a song in overlapping windows |
 | `models` | Download, verify and build the models; save GPU memory |
 | `separator` | Combine the models into six tracks |
-| `analysis` | Measure the loudness of each track |
+| `preview` | Keep the finished start of each track during the separation |
+| `analysis` | Measure the loudness and the waveform peaks of the tracks |
 | `jobs` | Queue jobs, run them in a separate process and track their progress |
 | `api` | FastAPI endpoints and the web page |
 
@@ -62,6 +65,19 @@ to the song. If a track would clip, all six are lowered by the same amount.
 With "Also use the CPU", the GPU and the CPU each run a copy of the model and take the next free
 window of the song. The CPU stops taking windows when the GPU would have to wait for it. Without a
 supported GPU the option has no effect.
+
+Listening during the separation: the last model works through the song from start to end. As soon as
+all windows over a part are finished, the part is appended to a file for each track, and the page
+loads it from there. At Medium and High this starts when HyperACE has finished the whole song.
+
+The page (`static/`) has no dependencies and loads nothing from other hosts:
+
+| File | Responsibility |
+|---|---|
+| `app.js` | Choose a file and options, upload, follow the progress |
+| `listen.js` | Waveforms, mixer, playback controls, keyboard, downloads |
+| `player.js` | Play several tracks from one clock, also while parts are added |
+| `waveform.js` | Draw the peaks of a track |
 
 The network code of HyperACE is downloaded and executed. Its version is fixed, and the
 SHA-256 of every model file is checked before the code runs.
@@ -104,6 +120,21 @@ uv run uvicorn stem_splitter.api:app --host 127.0.0.1 --port 8765
 
 Then open <http://127.0.0.1:8765>. The API documentation is at <http://127.0.0.1:8765/docs>. Keep the host at `127.0.0.1`:
 the application has no login.
+
+The page uses the font Venusian by Rautan. Its free version is only for personal use, so it is not
+included. Download it from [FontSpace](https://www.fontspace.com/venusian-font-f174158) and copy
+`misc/Venusian.woff` to `src/stem_splitter/static/fonts/venusian.woff`. Without it, the page uses
+Plus Jakarta Sans.
+
+"Split song" opens the six tracks at once, with the progress above them. Each track fills up as it is
+separated. The page shows one song at a time. "Split another" deletes the current song after a confirmation, so
+download its tracks first.
+
+| Key | Action |
+|---|---|
+| Space | Play or pause |
+| Left, Right | Move 5 seconds |
+| 1 to 6 | Solo a track, from top to bottom |
 
 ## 7. Example input and output
 
@@ -148,8 +179,8 @@ Using the CPU next to the GPU, measured with a song of 133 seconds at Medium:
   about as much when the input changes by 1e-7.
 - High changes little compared with Medium: on a 30-second excerpt, the change in the vocals,
   piano, guitar, bass and drums was 29 to 38 dB below each track.
-- The player used 0.61 GiB of browser memory for five tracks of 6 minutes, and 1.52 GiB for
-  five tracks of 15 minutes.
+- Playing six tracks of 15 minutes used 2.3 GiB of browser memory. They started 3 seconds after
+  pressing Play.
 
 The project author judged the quality of Medium as good by listening to 30-second excerpts. It
 was not measured against reference recordings.
@@ -163,10 +194,17 @@ was not measured against reference recordings.
 - Separation is imperfect: sounds can leak between tracks.
 - Processing takes several times the length of the song, and about 3 times longer without a
   supported GPU.
-- Restarting the server loses the list of songs, and unfinished songs have to be separated again.
+- The separation is slower than playback, so listening to an unfinished song catches up with it and
+  has to pause.
+- The part that is played before a song is finished can be slightly louder than the final tracks,
+  because the gain that prevents clipping is only known at the end.
+- Restarting the server loses the current song.
 - The HyperACE repository has no license, and the license of the SW weights is unclear.
   Neither model is included here. Check this before any use beyond personal use.
+- The font Plus Jakarta Sans is included under the SIL Open Font License 1.1
+  (`static/fonts/OFL.txt`).
 
 ## 10. Future improvements
 
-- Keep the list of songs when the server restarts.
+- Keep the current song when the server restarts.
+- Show the notes of each track. This needs another model that converts audio to MIDI.

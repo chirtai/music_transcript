@@ -3,102 +3,158 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
   <title>Stem splitter</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <main>
-    <h1>Stem splitter</h1>
-    <p>Split a song into vocals, piano, guitar, bass, drums and other sounds.</p>
+    <input id="file-input" type="file" accept=".mp3,.wav,.flac,.m4a,.ogg,audio/*" aria-label="Audio file" hidden>
 
-    <form id="upload-form">
-      <label for="file-input">Audio file (MP3, WAV, FLAC, M4A or OGG; up to 200 MB and 15 minutes)</label>
-      <div class="row">
-        <input id="file-input" type="file" accept=".mp3,.wav,.flac,.m4a,.ogg,audio/*" required>
-        <button id="upload-button" class="primary">Split song</button>
+    <section id="choose-view" class="panel choose" hidden>
+      <h1 class="glitch" data-text="Split a song into its tracks">Split a song into its tracks</h1>
+      <svg class="wave" viewBox="0 0 160 100" aria-hidden="true">
+        <path d="M2 50h14c10 0 10-16 18-16s8 34 18 34 8-56 17-56 8 78 17 78 8-62 17-62 8 38 17 38 8-16 16-16h22"/>
+      </svg>
+      <p class="lead">Drop an <strong>audio file</strong> here, or</p>
+      <button id="select-file" class="large" type="button">Select an audio file</button>
+      <p class="hint">MP3, WAV, FLAC, M4A or OGG, up to 200 MB and 15 minutes</p>
+      <p id="choose-message" class="error" role="alert"></p>
+    </section>
+
+    <form id="options-view" hidden>
+      <div class="panel">
+        <h1 id="file-name" class="song-name glitch"></h1>
+        <p id="file-duration" class="hint"></p>
+        <button id="change-file" type="button">Choose a different file</button>
       </div>
-      <fieldset>
-        <legend>Quality</legend>
-        <label class="quality-option">
-          <input type="radio" name="quality" value="low">
-          <span class="quality-label">Low</span>
-          <span class="hint">Fastest. One model separates everything.</span>
-          <span class="hint estimate"></span>
+      <div class="panel">
+        <fieldset>
+          <legend>Quality</legend>
+          <label class="quality-option">
+            <input type="radio" name="quality" value="low">
+            <span class="quality-label">Low</span>
+            <span class="hint">Fastest. One model separates everything.</span>
+            <span class="estimate"></span>
+          </label>
+          <label class="quality-option">
+            <input type="radio" name="quality" value="medium" checked>
+            <span class="quality-label">Medium</span>
+            <span class="hint">A second model separates the vocals first.</span>
+            <span class="estimate"></span>
+          </label>
+          <label class="quality-option">
+            <input type="radio" name="quality" value="high">
+            <span class="quality-label">High</span>
+            <span class="hint">Takes 3 times as long as Medium. The difference is small.</span>
+            <span class="estimate"></span>
+          </label>
+        </fieldset>
+        <label class="use-cpu">
+          <input id="use-cpu" type="checkbox">
+          <span>Also use the CPU <span class="hint">Faster, but the computer is busy and gets warmer.</span></span>
         </label>
-        <label class="quality-option">
-          <input type="radio" name="quality" value="medium" checked>
-          <span class="quality-label">Medium</span>
-          <span class="hint">A second model separates the vocals first.</span>
-          <span class="hint estimate"></span>
-        </label>
-        <label class="quality-option">
-          <input type="radio" name="quality" value="high">
-          <span class="quality-label">High</span>
-          <span class="hint">Takes 3 times as long as Medium. The difference is small.</span>
-          <span class="hint estimate"></span>
-        </label>
-      </fieldset>
-      <label class="use-cpu">
-        <input id="use-cpu" type="checkbox">
-        Also use the CPU
-        <span class="hint">Faster, but the computer is busy and gets warmer.</span>
-      </label>
-      <p class="hint">Times are estimates for an Intel Arc A370M GPU. Without a supported GPU it takes about 3 times as long.</p>
+        <p class="hint">Times are estimates for an Intel Arc A370M GPU. Without a supported GPU it takes about 3 times as long.</p>
+      </div>
       <p id="upload-error" class="error" role="alert"></p>
+      <div class="end">
+        <button id="upload-button" class="large">Split song</button>
+      </div>
     </form>
 
-    <div id="songs"></div>
-  </main>
-
-  <template id="song-template">
-    <section class="song">
-      <header class="row">
-        <h2 class="song-name"></h2>
-        <button class="delete" type="button">Delete</button>
-      </header>
-      <p class="hint song-quality"></p>
-      <p class="song-status" role="status"></p>
-      <progress class="song-progress" max="1" aria-label="Splitting progress" hidden></progress>
-      <div class="results" hidden>
-        <div class="row player">
-          <button class="open-player" type="button">Play tracks together</button>
-          <span class="player-status hint" role="status"></span>
-          <div class="transport" hidden>
-            <button class="play primary" type="button">Play</button>
-            <input class="seek" type="range" min="0" step="0.1" value="0" aria-label="Position">
-            <span class="time"></span>
-          </div>
-        </div>
-        <ul class="tracks"></ul>
-        <div class="row">
-          <label>Format
-            <select class="format">
-              <option value="mp3">MP3</option>
-              <option value="wav">WAV</option>
-            </select>
-          </label>
-          <button class="download-selected primary" type="button">Download selected (ZIP)</button>
+    <section id="listen-view" hidden>
+      <div class="panel bar transport">
+        <button id="play" type="button" disabled>
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path class="when-paused" d="M3 1l11 7-11 7z"/>
+            <path class="when-playing" d="M3 1h3.5v14H3zM9.5 1H13v14H9.5z"/>
+          </svg>
+          <span class="label">Play</span>
+        </button>
+        <span id="time" class="boxed"></span>
+        <input id="seek" type="range" min="0" step="0.1" value="0" aria-label="Position">
+        <div class="song-title">
+          <h1 class="song-name glitch"></h1>
+          <p class="hint song-quality"></p>
         </div>
       </div>
+      <div class="panel progress">
+        <div class="bar">
+          <span class="song-status" role="status"></span>
+          <span class="percent"></span>
+        </div>
+        <progress max="1" aria-label="Splitting progress"></progress>
+        <div class="bar">
+          <span class="times"></span>
+          <span id="listen-status" class="hint" role="status"></span>
+        </div>
+      </div>
+
+      <div class="timeline">
+        <div class="timeline-head">
+          <div id="ruler" class="ruler" aria-hidden="true"></div>
+          <h2 class="glitch" data-text="Instruments">Instruments</h2>
+        </div>
+        <ul id="tracks"></ul>
+      </div>
+
+      <div class="panel bar footer">
+        <p class="hint shortcuts">
+          <kbd>Space</kbd> play or pause
+          <kbd>←</kbd> <kbd>→</kbd> move 5 seconds
+          <kbd>1</kbd> to <kbd>6</kbd> solo an instrument
+        </p>
+        <div class="download">
+          <button id="download-toggle" type="button" aria-expanded="false" aria-controls="download-menu">Download</button>
+          <div id="download-menu" class="panel" hidden>
+            <ul id="download-tracks"></ul>
+            <div class="bar">
+              <label>Format
+                <select id="format">
+                  <option value="mp3">MP3</option>
+                  <option value="wav">WAV</option>
+                </select>
+              </label>
+              <button id="download-selected" type="button">Download ZIP</button>
+            </div>
+          </div>
+        </div>
+        <button class="remove" type="button">Cancel</button>
+      </div>
     </section>
-  </template>
+  </main>
 
   <template id="track-template">
     <li class="track">
-      <label><input type="checkbox"> <span class="track-name"></span></label>
-      <audio controls preload="none"></audio>
-      <div class="mixer" hidden>
-        <button class="mute" type="button" aria-pressed="false">Mute</button>
-        <button class="solo" type="button" aria-pressed="false">Solo</button>
+      <div class="lane"><canvas aria-hidden="true"></canvas></div>
+      <div class="instrument">
+        <span class="swatch" aria-hidden="true"></span>
+        <span class="track-name"></span>
+        <button class="solo" type="button" aria-pressed="false">S</button>
+        <button class="mute" type="button" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 9v6h4l5 4V5L8 9z"/>
+            <path class="sound" d="M16 9q2 3 0 6M19 6.5q4 5.5 0 11"/>
+            <path class="silence" d="M16.5 9.5l5 5M21.5 9.5l-5 5"/>
+          </svg>
+        </button>
         <input class="volume" type="range" min="0" max="1" step="0.01" value="1">
+        <span class="absent hint" hidden>Almost silent, likely not in this song</span>
       </div>
+    </li>
+  </template>
+
+  <template id="download-template">
+    <li>
+      <label><input type="checkbox"> <span class="track-name"></span></label>
       <span class="links"><a class="mp3">MP3</a> <a class="wav">WAV</a></span>
-      <span class="absent hint" hidden>Almost silent, probably not in this song</span>
     </li>
   </template>
 
   <script src="player.js"></script>
+  <script src="waveform.js"></script>
+  <script src="listen.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

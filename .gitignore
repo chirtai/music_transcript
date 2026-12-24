@@ -15,3 +15,6 @@ dist/
 # Model weights and user audio
 models/
 data/
+
+# This font may only be used personally, so it must not be published.
+src/stem_splitter/static/fonts/venusian.woff

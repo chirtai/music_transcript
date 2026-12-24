@@ -1,14 +1,14 @@
 "use strict";
 
 const POLL_INTERVAL_MS = 1500;
-const STORAGE_KEY = "song-ids";
+const STORAGE_KEY = "song-id";
 const STATUS_TEXT = {
+  uploading: "Uploading the file",
   queued: "Waiting for the previous song",
   converting: "Reading the file",
   separating: "Splitting the song",
   analyzing: "Checking the tracks",
-  done: "Done",
-  failed: "Failed",
+  done: "All tracks are ready",
 };
 
 const QUALITY_TEXT = { low: "Low", medium: "Medium", high: "High" };
@@ -18,33 +18,24 @@ const TIME_FACTORS = { low: 2.5, medium: 6, high: 18 };
 // song of 133 seconds at Medium.
 const CPU_SPEED_GAIN = 1.24;
 
-const SAMPLE_RATE = 44100;
-// Decoded samples take 4 bytes and the samples in the WAV files 3 bytes.
-const MEMORY_PER_WAV_BYTE = 4 / 3;
-const LARGE_MEMORY_BYTES = 1e9;
+// At Medium and High, the first model needs this part of the time. It only
+// separates the vocals, so nothing can be played before.
+const FIRST_MODEL_SHARE = 0.57;
+const SAMPLES_PER_SECOND = 44100;
 
-const form = document.getElementById("upload-form");
+const optionsForm = document.getElementById("options-view");
+const views = {
+  choose: document.getElementById("choose-view"),
+  options: optionsForm,
+  listen: document.getElementById("listen-view"),
+};
 const fileInput = document.getElementById("file-input");
 const useCpuBox = document.getElementById("use-cpu");
-const uploadButton = document.getElementById("upload-button");
 const uploadError = document.getElementById("upload-error");
-const songList = document.getElementById("songs");
+const chooseMessage = document.getElementById("choose-message");
 
-// Song ids are remembered so that reloading the page keeps the songs.
-function loadSongIds() {
-  try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY)) ?? [];
-  } catch {
-    return [];
-  }
-}
-
-function saveSongIds(ids) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(ids));
-}
-
-function forgetSong(id) {
-  saveSongIds(loadSongIds().filter((savedId) => savedId !== id));
+function showView(name) {
+  for (const [viewName, view] of Object.entries(views)) view.hidden = viewName !== name;
 }
 
 async function readError(response) {
@@ -57,30 +48,23 @@ async function readError(response) {
   return `The server returned an error (${response.status}).`;
 }
 
+// The glitch effect draws copies of the text, which CSS reads from the attribute.
+function setGlitchText(element, text) {
+  if (element.dataset.text === text) return;
+  element.textContent = text;
+  element.dataset.text = text;
+}
+
 function formatTime(seconds) {
   const minutes = Math.floor(seconds / 60);
   return `${minutes}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 }
 
-function qualityText(song) {
-  const text = `Quality: ${QUALITY_TEXT[song.quality]}`;
-  return song.use_cpu ? `${text}, also using the CPU` : text;
-}
+/* Choosing a file and its options */
 
-function statusText(song) {
-  if (song.status === "failed") return song.error;
-  const label = STATUS_TEXT[song.status];
-  if (song.status === "queued") return label;
-  const elapsed = formatTime(song.elapsed_seconds);
-  // The remaining time is unknown until the first part of the song is finished.
-  if (song.remaining_seconds === null) return `${label} (${elapsed})`;
-  const percent = Math.floor(song.progress * 100);
-  return `${label}: ${percent}%, ${formatRemaining(song.remaining_seconds)} left (${elapsed})`;
-}
-
-function formatRemaining(seconds) {
-  return seconds < 60 ? "less than a minute" : `about ${Math.round(seconds / 60)} min`;
-}
+let chosenFile = null;
+// Length of the chosen file in seconds, or null if it is unknown.
+let chosenDuration = null;
 
 // Returns null if the browser cannot read the file. The server may still accept it.
 function readDuration(file) {
@@ -98,21 +82,26 @@ function readDuration(file) {
   });
 }
 
-// Length of the chosen file in seconds, or null if it is unknown.
-let chosenDuration = null;
-
-async function updateDuration() {
-  const file = fileInput.files[0];
-  const duration = file ? await readDuration(file) : null;
+async function chooseFile(file) {
+  if (!file) return;
+  chosenFile = file;
+  chosenDuration = null;
+  uploadError.textContent = "";
+  setGlitchText(document.getElementById("file-name"), file.name);
+  showEstimates();
+  showView("options");
+  const duration = await readDuration(file);
   // Another file may have been chosen while this one was read.
-  if (file !== fileInput.files[0]) return;
+  if (file !== chosenFile) return;
   chosenDuration = duration;
   showEstimates();
 }
 
 function showEstimates() {
+  document.getElementById("file-duration").textContent =
+    chosenDuration === null ? "" : formatTime(chosenDuration);
   const speedGain = useCpuBox.checked ? CPU_SPEED_GAIN : 1;
-  for (const option of form.querySelectorAll(".quality-option")) {
+  for (const option of optionsForm.querySelectorAll(".quality-option")) {
     const factor = TIME_FACTORS[option.querySelector("input").value];
     const minutes = Math.max(1, Math.round((chosenDuration * factor) / speedGain / 60));
     option.querySelector(".estimate").textContent =
@@ -120,262 +109,193 @@ function showEstimates() {
   }
 }
 
-function createTrack(songUrl, stem) {
-  const track = document
-    .getElementById("track-template")
-    .content.cloneNode(true).firstElementChild;
-  track.dataset.stem = stem.name;
-  const trackUrl = `${songUrl}/stems/${stem.name}`;
-  const checkbox = track.querySelector("input");
-  checkbox.value = stem.name;
-  checkbox.checked = stem.present;
-  track.querySelector(".track-name").textContent = stem.name;
-  track.querySelector("audio").src = `${trackUrl}?format=wav`;
-  track.querySelector(".mp3").href = `${trackUrl}?format=mp3`;
-  track.querySelector(".wav").href = `${trackUrl}?format=wav`;
-  track.querySelector(".volume").setAttribute("aria-label", `Volume of ${stem.name}`);
-  track.querySelector(".absent").hidden = stem.present;
-  return track;
+async function uploadSong(event) {
+  event.preventDefault();
+  uploadError.textContent = "";
+  const quality = optionsForm.elements.quality.value;
+  const useCpu = useCpuBox.checked;
+  showSong(null, {
+    name: chosenFile.name,
+    quality,
+    use_cpu: useCpu,
+    status: "uploading",
+    progress: 0,
+    elapsed_seconds: 0,
+    remaining_seconds: null,
+    total_samples: 0,
+    ready_samples: 0,
+  });
+  try {
+    const body = new FormData();
+    body.append("file", chosenFile);
+    body.append("quality", quality);
+    body.append("use_cpu", useCpu);
+    const response = await fetch("/api/jobs", { method: "POST", body });
+    if (!response.ok) throw new Error(await readError(response));
+    const song = await response.json();
+    optionsForm.reset();
+    followSong(song.id);
+  } catch (error) {
+    listenView.close();
+    uploadError.textContent = `Could not add the song: ${error.message}`;
+    showView("options");
+  }
 }
 
-// Closes the player that is open, because each one needs a lot of memory.
-let closeOpenPlayer = () => {};
+document.getElementById("select-file").addEventListener("click", () => fileInput.click());
+document.getElementById("change-file").addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", () => {
+  chooseFile(fileInput.files[0]);
+  // Without this, choosing the same file again would not be noticed.
+  fileInput.value = "";
+});
+useCpuBox.addEventListener("change", showEstimates);
+optionsForm.addEventListener("submit", uploadSong);
 
-async function readFileSize(url) {
-  const response = await fetch(url, { headers: { Range: "bytes=0-0" } });
-  if (!response.ok) throw new Error(await readError(response));
-  return Number(response.headers.get("Content-Range").split("/")[1]);
+// Without these handlers the browser would leave the page and open the file.
+document.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  document.body.classList.add("is-dragging");
+});
+document.addEventListener("dragleave", (event) => {
+  if (event.relatedTarget === null) document.body.classList.remove("is-dragging");
+});
+document.addEventListener("drop", (event) => {
+  event.preventDefault();
+  document.body.classList.remove("is-dragging");
+  if (views.listen.hidden) chooseFile(event.dataTransfer.files[0]);
+});
+
+/* Following the song on the server */
+
+const listenView = new ListenView(views.listen);
+let currentSongId = null;
+let currentStatus = null;
+
+function qualityText(song) {
+  const text = `Quality: ${QUALITY_TEXT[song.quality]}`;
+  return song.use_cpu ? `${text}, also using the CPU` : text;
 }
 
-function setUpPlayer(card, songUrl, song) {
-  const openButton = card.querySelector(".open-player");
-  const status = card.querySelector(".player-status");
-  const transport = card.querySelector(".transport");
-  const playButton = card.querySelector(".play");
-  const seekBar = card.querySelector(".seek");
-  const time = card.querySelector(".time");
-  // Almost silent tracks are left out to save memory.
-  const stems = song.stems.filter((stem) => stem.present).map((stem) => stem.name);
-  const rows = stems.map((stem) => card.querySelector(`[data-stem="${stem}"]`));
-  const trackUrl = (stem) => `${songUrl}/stems/${stem}?format=wav`;
-  let player = null;
-  let loading = null;
-  let isDragging = false;
-  openButton.hidden = stems.length === 0;
-
-  function showPosition() {
-    playButton.textContent = player.isPlaying ? "Pause" : "Play";
-    if (!isDragging) seekBar.value = player.position;
-    const position = isDragging ? Number(seekBar.value) : player.position;
-    time.textContent = `${formatTime(position)} / ${formatTime(player.duration)}`;
-  }
-
-  function followPlayback() {
-    if (!player?.isPlaying) return;
-    showPosition();
-    requestAnimationFrame(followPlayback);
-  }
-
-  function showMixer(isOpen) {
-    transport.hidden = !isOpen;
-    openButton.textContent = isOpen ? "Close player" : "Play tracks together";
-    for (const row of rows) {
-      row.querySelector(".mixer").hidden = !isOpen;
-      row.querySelector("audio").hidden = isOpen;
-      row.querySelector("audio").pause();
-      row.querySelector(".mute").setAttribute("aria-pressed", "false");
-      row.querySelector(".solo").setAttribute("aria-pressed", "false");
-      row.querySelector(".volume").value = 1;
-    }
-  }
-
-  function close() {
-    loading?.abort();
-    loading = null;
-    player?.close();
-    player = null;
-    status.textContent = "";
-    showMixer(false);
-    closeOpenPlayer = () => {};
-  }
-
-  async function open() {
-    closeOpenPlayer();
-    closeOpenPlayer = close;
-    const thisLoading = new AbortController();
-    loading = thisLoading;
-    openButton.textContent = "Cancel";
-    status.textContent = "Loading the tracks";
-    const newPlayer = new StemPlayer(new AudioContext({ sampleRate: SAMPLE_RATE }));
-    try {
-      const memory = (await readFileSize(trackUrl(stems[0]))) * MEMORY_PER_WAV_BYTE * stems.length;
-      const question = `This is a long song. Playing it needs about ${(memory / 1e9).toFixed(1)} GB of memory. Continue?`;
-      if (!thisLoading.signal.aborted && memory > LARGE_MEMORY_BYTES && !confirm(question)) close();
-      // One after the other, so that only one undecoded file is in memory.
-      for (const [index, stem] of stems.entries()) {
-        thisLoading.signal.throwIfAborted();
-        status.textContent = `Loading track ${index + 1} of ${stems.length}`;
-        await newPlayer.addTrack(stem, trackUrl(stem), thisLoading.signal);
-      }
-      thisLoading.signal.throwIfAborted();
-    } catch (error) {
-      newPlayer.close();
-      // A cancelled player was already closed and may have been opened again.
-      if (thisLoading.signal.aborted) return;
-      close();
-      status.textContent = `Could not load the tracks: ${error.message}`;
-      return;
-    }
-    loading = null;
-    player = newPlayer;
-    player.onEnded = showPosition;
-    status.textContent = "";
-    seekBar.max = player.duration;
-    showMixer(true);
-    showPosition();
-  }
-
-  openButton.addEventListener("click", () => (player || loading ? close() : open()));
-  playButton.addEventListener("click", () => {
-    if (player.isPlaying) player.pause();
-    else player.play();
-    showPosition();
-    followPlayback();
-  });
-  seekBar.addEventListener("input", () => {
-    isDragging = true;
-    showPosition();
-  });
-  seekBar.addEventListener("change", () => {
-    isDragging = false;
-    player.seek(Number(seekBar.value));
-    showPosition();
-  });
-
-  for (const row of rows) {
-    const { stem } = row.dataset;
-    const addToggle = (selector, property) => {
-      const button = row.querySelector(selector);
-      button.addEventListener("click", () => {
-        const isOn = button.getAttribute("aria-pressed") !== "true";
-        button.setAttribute("aria-pressed", String(isOn));
-        player.setTrack(stem, { [property]: isOn });
-      });
-    };
-    addToggle(".mute", "isMuted");
-    addToggle(".solo", "isSolo");
-    row.querySelector(".volume").addEventListener("input", (event) => {
-      player.setTrack(stem, { volume: Number(event.target.value) });
-    });
-  }
-  return close;
+function formatRemaining(seconds) {
+  return seconds < 60 ? "Less than a minute" : `About ${Math.round(seconds / 60)} min`;
 }
 
-// Returns a function that releases the memory of the player.
-function showResults(card, songUrl, song) {
-  const tracks = card.querySelector(".tracks");
-  const downloadButton = card.querySelector(".download-selected");
-  tracks.append(...song.stems.map((stem) => createTrack(songUrl, stem)));
-
-  const selectedStems = () =>
-    [...tracks.querySelectorAll("input:checked")].map((checkbox) => checkbox.value);
-  const updateButton = () => {
-    downloadButton.disabled = selectedStems().length === 0;
-  };
-  tracks.addEventListener("change", updateButton);
-  updateButton();
-
-  downloadButton.addEventListener("click", () => {
-    const query = new URLSearchParams({
-      stems: selectedStems().join(","),
-      format: card.querySelector(".format").value,
-    });
-    window.location.assign(`${songUrl}/archive?${query}`);
-  });
-  card.querySelector(".results").hidden = false;
-  return setUpPlayer(card, songUrl, song);
+function timesText(song) {
+  const elapsed = formatTime(song.elapsed_seconds);
+  if (song.status === "done") return `Done in ${elapsed}`;
+  if (song.status === "failed") return `Stopped after ${elapsed}`;
+  if (song.status === "queued" || song.status === "uploading") return "";
+  // The remaining time is unknown until the first part of the song is finished.
+  if (song.remaining_seconds === null) return `${elapsed} so far`;
+  return `${formatRemaining(song.remaining_seconds)} left, ${elapsed} so far`;
 }
 
-function addSong(id) {
+function statusText(song) {
+  if (song.status === "failed") return song.error;
+  const hasTwoModels = song.quality !== "low";
+  if (song.status === "separating" && hasTwoModels && song.ready_samples === 0) {
+    const share = Math.round(FIRST_MODEL_SHARE * 100);
+    return `Separating the vocals first, the tracks appear after about ${share}%`;
+  }
+  return STATUS_TEXT[song.status];
+}
+
+function showSong(songUrl, song) {
+  currentStatus = song.status;
+  const isDone = song.status === "done";
+  const hasFailed = song.status === "failed";
+  const view = views.listen;
+  setGlitchText(view.querySelector(".song-name"), song.name);
+  view.querySelector(".song-quality").textContent = qualityText(song);
+  view.querySelector(".times").textContent = timesText(song);
+  view.querySelector(".percent").textContent =
+    hasFailed ? "Error" : `${Math.floor((isDone ? 1 : song.progress) * 100)}%`;
+  view.querySelector("progress").value = isDone ? 1 : song.progress;
+  const status = view.querySelector(".song-status");
+  status.textContent = statusText(song);
+  status.classList.toggle("error", hasFailed);
+  view.classList.toggle("is-working", !isDone && !hasFailed);
+
+  const removeButton = view.querySelector(".remove");
+  // A cancelled upload could still start a song on the server.
+  removeButton.disabled = song.status === "uploading";
+  removeButton.textContent = { done: "Split another", failed: "Try another file" }[song.status] ?? "Cancel";
+
+  // Shown before the update, because hidden waveforms have no size to draw in.
+  showView("listen");
+  // Until the server has read the file, the length comes from the browser.
+  const estimate = Math.round((chosenDuration ?? 0) * SAMPLES_PER_SECOND);
+  listenView.update(songUrl, { ...song, total_samples: song.total_samples || estimate });
+  // A song can fail after its start was already played.
+  if (hasFailed) listenView.close();
+}
+
+// The id is remembered so that reloading the page keeps the song.
+function followSong(id) {
+  localStorage.setItem(STORAGE_KEY, id);
+  currentSongId = id;
   const songUrl = `/api/jobs/${id}`;
-  const card = document.getElementById("song-template").content.cloneNode(true).firstElementChild;
-  const status = card.querySelector(".song-status");
-  const progressBar = card.querySelector(".song-progress");
-  const deleteButton = card.querySelector(".delete");
-  let closePlayer = () => {};
-  songList.prepend(card);
-
-  deleteButton.addEventListener("click", async () => {
-    if (!confirm("Delete this song and its tracks?")) return;
-    deleteButton.disabled = true;
-    try {
-      const response = await fetch(songUrl, { method: "DELETE" });
-      // 404 means that the song is already gone.
-      if (!response.ok && response.status !== 404) throw new Error(await readError(response));
-      closePlayer();
-      forgetSong(id);
-      card.remove();
-    } catch (error) {
-      status.textContent = `Could not delete the song: ${error.message}`;
-      deleteButton.disabled = false;
-    }
-  });
 
   async function refresh() {
-    if (!card.isConnected) return;
+    if (currentSongId !== id) return;
     try {
       const response = await fetch(songUrl);
+      if (currentSongId !== id) return;
       if (response.status === 404) {
-        // The server forgets songs when it restarts.
-        forgetSong(id);
-        card.remove();
+        leaveSong("The song is no longer on the server, which forgets songs when it restarts.");
         return;
       }
       if (!response.ok) throw new Error(await readError(response));
-
       const song = await response.json();
-      card.querySelector(".song-name").textContent = song.name;
-      card.querySelector(".song-quality").textContent = qualityText(song);
-      status.textContent = statusText(song);
-      progressBar.hidden = song.status !== "separating";
-      progressBar.value = song.progress;
-      status.classList.toggle("error", song.status === "failed");
-      if (song.status === "done") closePlayer = showResults(card, songUrl, song);
+      if (currentSongId !== id) return;
+      showSong(songUrl, song);
       if (song.status === "done" || song.status === "failed") return;
     } catch {
-      status.textContent = "Cannot reach the server. Trying again.";
+      showView("listen");
+      views.listen.querySelector(".times").textContent = "Cannot reach the server. Trying again.";
     }
     setTimeout(refresh, POLL_INTERVAL_MS);
   }
   refresh();
 }
 
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  uploadError.textContent = "";
-  uploadButton.disabled = true;
-  uploadButton.textContent = "Uploading";
-  try {
-    const body = new FormData();
-    body.append("file", fileInput.files[0]);
-    body.append("quality", form.elements.quality.value);
-    body.append("use_cpu", useCpuBox.checked);
-    const response = await fetch("/api/jobs", { method: "POST", body });
-    if (!response.ok) throw new Error(await readError(response));
-    const song = await response.json();
-    saveSongIds([...loadSongIds(), song.id]);
-    addSong(song.id);
-    form.reset();
-    updateDuration();
-  } catch (error) {
-    uploadError.textContent = `Could not add the song: ${error.message}`;
-  } finally {
-    uploadButton.disabled = false;
-    uploadButton.textContent = "Split song";
-  }
-});
+function leaveSong(message = "") {
+  localStorage.removeItem(STORAGE_KEY);
+  currentSongId = null;
+  listenView.close();
+  chosenFile = null;
+  chosenDuration = null;
+  chooseMessage.textContent = message;
+  showView("choose");
+}
 
-fileInput.addEventListener("change", updateDuration);
-useCpuBox.addEventListener("change", showEstimates);
-updateDuration();
-loadSongIds().forEach(addSong);
+function removeQuestion() {
+  return currentStatus === "done"
+    ? "Split another song? This song and its tracks will be deleted, so download them first."
+    : "Stop splitting and delete this song?";
+}
+
+async function removeSong(event) {
+  // A failed song has nothing that could be lost.
+  if (currentStatus !== "failed" && !confirm(removeQuestion())) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const response = await fetch(`/api/jobs/${currentSongId}`, { method: "DELETE" });
+    // 404 means that the song is already gone.
+    if (!response.ok && response.status !== 404) throw new Error(await readError(response));
+    leaveSong();
+  } catch (error) {
+    views.listen.querySelector(".times").textContent =
+      `Could not delete the song: ${error.message}`;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+views.listen.querySelector(".remove").addEventListener("click", removeSong);
+
+const savedSongId = localStorage.getItem(STORAGE_KEY);
+if (savedSongId) followSong(savedSongId);
+else showView("choose");
