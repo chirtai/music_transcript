@@ -93,8 +93,15 @@ def test_quality_is_chosen_with_the_upload(make_client, make_tone):
     assert upload(client, make_tone(), quality="high").json()["quality"] == "high"
 
 
-def test_unknown_quality_is_rejected_and_not_stored(make_client, make_tone, tmp_path):
-    assert upload(make_client(), make_tone(), quality="best").status_code == 422
+def test_use_of_the_cpu_is_chosen_with_the_upload(make_client, make_tone):
+    client = make_client()
+    assert upload(client, make_tone()).json()["use_cpu"] is False
+    assert upload(client, make_tone(), use_cpu="true").json()["use_cpu"] is True
+
+
+@pytest.mark.parametrize("fields", [{"quality": "best"}, {"use_cpu": "maybe"}])
+def test_unknown_options_are_rejected_and_not_stored(make_client, make_tone, tmp_path, fields):
+    assert upload(make_client(), make_tone(), **fields).status_code == 422
     assert not (tmp_path / "jobs").exists()
 
 

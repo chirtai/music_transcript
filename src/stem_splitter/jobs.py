@@ -44,6 +44,8 @@ class Job:
     original_name: str
     directory: Path
     quality: Quality = Quality.MEDIUM
+    # Whether the CPU works next to the GPU.
+    use_cpu: bool = False
     status: JobStatus = JobStatus.QUEUED
     error: str | None = None
     present_stems: dict[str, bool] = field(default_factory=dict)
@@ -106,7 +108,9 @@ class SharedProgress(Protocol):
     value: float
 
 
-SeparateFunction = Callable[[Settings, Path, Path, Quality, SharedProgress], None]
+SeparateFunction = Callable[
+    [Settings, Path, Path, Quality, bool, SharedProgress], None
+]
 
 
 def separate_song(
@@ -114,6 +118,7 @@ def separate_song(
     wav_path: Path,
     output_dir: Path,
     quality: Quality,
+    use_cpu: bool,
     progress: SharedProgress,
 ) -> None:
     """Load the models and separate one song. Runs in its own process."""
@@ -121,9 +126,7 @@ def separate_song(
     def report(fraction: float) -> None:
         progress.value = fraction
 
-    StemSeparator(settings).separate(
-        wav_path, output_dir, quality, use_cpu=False, on_progress=report
-    )
+    StemSeparator(settings).separate(wav_path, output_dir, quality, use_cpu, report)
 
 
 class JobManager:
@@ -140,13 +143,19 @@ class JobManager:
         self._executor = ThreadPoolExecutor(max_workers=1)
 
     def submit(
-        self, upload_path: Path, original_name: str, quality: Quality = Quality.MEDIUM
+        self,
+        upload_path: Path,
+        original_name: str,
+        quality: Quality = Quality.MEDIUM,
+        use_cpu: bool = False,
     ) -> Job:
         """Take over an uploaded file and queue it. Raise AudioError if invalid."""
         validate_audio(probe_audio(upload_path), self._settings)
 
         job_id = uuid.uuid4().hex
-        job = Job(job_id, original_name, self._settings.jobs_dir / job_id, quality)
+        job = Job(
+            job_id, original_name, self._settings.jobs_dir / job_id, quality, use_cpu
+        )
         job.directory.mkdir(parents=True)
         shutil.move(upload_path, job.source_path)
         with self._lock:
@@ -224,7 +233,14 @@ class JobManager:
         progress = context.Value("d", 0.0, lock=False)
         process = context.Process(
             target=self._separate,
-            args=(self._settings, wav_path, job.stems_dir, job.quality, progress),
+            args=(
+                self._settings,
+                wav_path,
+                job.stems_dir,
+                job.quality,
+                job.use_cpu,
+                progress,
+            ),
             daemon=True,
         )
         job.separation_started_at = time.monotonic()

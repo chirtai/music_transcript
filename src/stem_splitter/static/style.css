@@ -59,6 +59,10 @@ legend { padding: 0; margin-bottom: 0.5rem; }
 .quality-option .hint { grid-column: 2; margin: 0; }
 .estimate { font-variant-numeric: tabular-nums; }
 
+.use-cpu { display: block; margin-top: 0.75rem; }
+.use-cpu input { accent-color: var(--accent); }
+.use-cpu .hint { margin: 0 0 0 0.25rem; }
+
 button, select {
   padding: 0.45rem 0.9rem;
   border: 1px solid var(--border);

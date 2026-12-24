@@ -63,6 +63,7 @@ class JobView(BaseModel):
     id: str
     name: str
     quality: Quality
+    use_cpu: bool
     status: JobStatus
     error: str | None
     elapsed_seconds: float
@@ -78,6 +79,7 @@ class JobView(BaseModel):
             id=job.id,
             name=job.original_name,
             quality=job.quality,
+            use_cpu=job.use_cpu,
             status=job.status,
             error=job.error,
             elapsed_seconds=round(job.elapsed_seconds, 1),
@@ -139,12 +141,13 @@ def create_app(
         file: UploadFile,
         manager: Manager,
         quality: Annotated[Quality, Form()] = Quality.MEDIUM,
+        use_cpu: Annotated[bool, Form()] = False,
     ) -> JobView:
         settings.jobs_dir.mkdir(parents=True, exist_ok=True)
         upload_path = settings.jobs_dir / f"{uuid.uuid4().hex}.upload"
         try:
             _save_upload(file, upload_path, settings.max_upload_bytes)
-            job = manager.submit(upload_path, file.filename or "song", quality)
+            job = manager.submit(upload_path, file.filename or "song", quality, use_cpu)
         except AudioError as error:
             raise HTTPException(422, str(error)) from error
         finally:

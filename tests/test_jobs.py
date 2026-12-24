@@ -52,11 +52,13 @@ def test_successful_job(make_manager, make_tone):
     assert [path.name for path in job.directory.iterdir()] == ["stems"]
 
 
+@pytest.mark.parametrize("use_cpu", [False, True])
 @pytest.mark.parametrize("quality", Quality)
-def test_quality_reaches_the_separation(make_manager, make_tone, quality):
-    job = make_manager(fake_separation.write_quality).submit(make_tone(), "a.wav", quality)
+def test_options_reach_the_separation(make_manager, make_tone, quality, use_cpu):
+    manager = make_manager(fake_separation.write_options)
+    job = manager.submit(make_tone(), "a.wav", quality, use_cpu)
     wait_until(lambda: job.status.is_final)
-    assert (job.stems_dir / "quality").read_text() == quality
+    assert (job.stems_dir / "options").read_text() == f"{quality} {use_cpu}"
 
 
 def test_progress_is_read_from_the_running_separation(make_manager, make_tone):
