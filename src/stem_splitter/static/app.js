@@ -14,8 +14,9 @@ const STATUS_TEXT = {
 const QUALITY_TEXT = { low: "Low", medium: "Medium", high: "High" };
 // Processing time divided by the length of the song, measured on an Intel Arc A370M.
 const TIME_FACTORS = { low: 2.5, medium: 6, high: 18 };
-// How much faster it is when the CPU works next to the GPU, from a short trial.
-const CPU_SPEED_GAIN = 1.3;
+// How much faster it is when the CPU works next to the GPU, measured with a
+// song of 133 seconds at Medium.
+const CPU_SPEED_GAIN = 1.24;
 
 const SAMPLE_RATE = 44100;
 // Decoded samples take 4 bytes and the samples in the WAV files 3 bytes.

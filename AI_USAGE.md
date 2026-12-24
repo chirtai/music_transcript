@@ -1,6 +1,6 @@
 # AI usage declaration
 
-Updated after each module. Last update: quality levels and synchronized playback.
+Updated after each module. Last update: using the CPU next to the GPU.
 
 ## 1. Tools used
 
@@ -28,6 +28,7 @@ Research, system design, code, tests and documentation, directed by the project 
 | 4 | Ask for the best model for each track; ask to try DeFormer |
 | 5 | Choose the cascade of two models after listening to 30-second excerpts |
 | 6 | Approve the plan for quality levels and synchronized playback; implement, commit and push module by module |
+| 7 | Approve using the CPU next to the GPU, as an option on the page; measure a full song |
 
 ## 5. Validation method
 
@@ -63,5 +64,10 @@ Research, system design, code, tests and documentation, directed by the project 
   all GPU memory and left no process or files, then separated a full 133-second song at Low,
   played it in sync and downloaded MP3, WAV and ZIP files. A full song at Medium was run
   outside the browser.
+- CPU next to the GPU: tests with fake models that every window is processed once, that a slow
+  model does not delay the end and that an error stops all threads. Expected values were written
+  down before a full song was measured. The gain was 24%, less than the expected 30%. The results
+  of both runs differed more than expected (54 dB instead of 60 dB in the bass). The AI traced this to
+  rounding: two runs on the CPU differ as much after a change of 1e-7.
 - Separation quality: the author listened to 30-second excerpts of three songs. It was not
   measured against reference recordings.

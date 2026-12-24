@@ -16,6 +16,7 @@ remixing a single part requires separating that part from the mix.
 
 - Upload an audio file (mp3, wav, flac, m4a, ogg).
 - Choose one of three quality levels, with a time estimate for the song.
+- Use the CPU next to the GPU to finish sooner (optional, off by default).
 - Separate it into six tracks, with the percentage and the remaining time shown.
 - Mark tracks that are almost silent as probably absent from the song.
 - Play the tracks in sync, with mute, solo and volume for each one.
@@ -57,6 +58,10 @@ Quality levels:
 
 At every level, `other` is the song minus the five other tracks, so the tracks always add up
 to the song. If a track would clip, all six are lowered by the same amount.
+
+With "Also use the CPU", the GPU and the CPU each run a copy of the model and take the next free
+window of the song. The CPU stops taking windows when the GPU would have to wait for it. Without a
+supported GPU the option has no effect.
 
 The network code of HyperACE is downloaded and executed. Its version is fixed, and the
 SHA-256 of every model file is checked before the code runs.
@@ -130,8 +135,17 @@ High needs three times as many windows.
 
 The Medium run used up to 3.36 GiB of GPU memory and 5.9 GiB of RAM.
 
-- GPU and CPU give the same result: on five seconds of music the difference is 117 dB (SW) and
-  123 dB (HyperACE) below the signal.
+Using the CPU next to the GPU, measured with a song of 133 seconds at Medium:
+
+| Devices | Processing time | RAM |
+|---|---|---|
+| GPU | 834 s | 5.5 GiB |
+| GPU and CPU | 673 s (24% faster) | 7.1 GiB |
+
+- GPU and CPU give the same result except for rounding. On five seconds of music with quiet noise
+  added, the difference is 117 dB (SW) and 123 dB (HyperACE) below the signal. Between the two
+  runs above it is 54 to 63 dB below the vocals, guitar, bass and drums. Two CPU runs differ
+  about as much when the input changes by 1e-7.
 - High changes little compared with Medium: on a 30-second excerpt, the change in the vocals,
   piano, guitar, bass and drums was 29 to 38 dB below each track.
 - The player used 0.61 GiB of browser memory for five tracks of 6 minutes, and 1.52 GiB for
@@ -155,6 +169,4 @@ was not measured against reference recordings.
 
 ## 10. Future improvements
 
-- Use the GPU and the CPU at the same time. A short trial processed 30% (SW) and 33% (HyperACE)
-  more windows per second than the GPU alone.
 - Keep the list of songs when the server restarts.
