@@ -186,6 +186,16 @@ def test_web_page_and_its_files_are_served(make_client):
         assert client.get(f"/{name}").status_code == 200
 
 
+@pytest.mark.parametrize("path", ["/", "/app.js", "/style.css"])
+def test_browser_asks_for_new_versions_of_the_page(make_client, path):
+    client = make_client()
+    response = client.get(path)
+    assert response.headers["cache-control"] == "no-cache"
+    unchanged = client.get(path, headers={"If-None-Match": response.headers["etag"]})
+    assert unchanged.status_code == 304
+    assert unchanged.headers["cache-control"] == "no-cache"
+
+
 def test_ready_part_can_be_played_before_the_job_is_done(make_client, make_tone):
     client = make_client(fake_separation.write_first_half)
     job = upload(client, make_tone(seconds=2)).json()

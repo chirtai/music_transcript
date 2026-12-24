@@ -59,6 +59,19 @@ class AudioFormat(StrEnum):
 MEDIA_TYPES = {AudioFormat.WAV: "audio/wav", AudioFormat.MP3: "audio/mpeg"}
 
 
+class PageFiles(StaticFiles):
+    """Serve the web page so that a new version is noticed at once.
+
+    Without this header, browsers keep using their copy of an old version.
+    They still store the files, but ask each time whether they have changed.
+    """
+
+    def file_response(self, *args, **kwargs) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 class StemView(BaseModel):
     name: str
     present: bool
@@ -237,7 +250,7 @@ def create_app(
         )
 
     # Added last, because it matches every path the API does not.
-    app.mount("/", StaticFiles(directory=STATIC_DIR, html=True))
+    app.mount("/", PageFiles(directory=STATIC_DIR, html=True))
     return app
 
 
