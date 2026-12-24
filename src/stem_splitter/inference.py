@@ -1,6 +1,10 @@
 """Run a model over a whole song in overlapping windows."""
 
-from collections.abc import Callable
+import threading
+import time
+from collections import deque
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 
 import torch
 import torch.nn.functional as F
@@ -28,8 +32,42 @@ def _swap_channels(audio: torch.Tensor) -> torch.Tensor:
 PASS_CHANGES: tuple[Change, ...] = (_keep, _invert, _swap_channels)
 
 
+class _WindowQueue:
+    """Hand out windows to several models that work at the same time."""
+
+    def __init__(self, windows: list[tuple[Change, int]], model_count: int) -> None:
+        self._windows = deque(windows)
+        # How long each model took for its latest window.
+        self._seconds: list[float | None] = [None] * model_count
+        self._lock = threading.Lock()
+
+    def take(self, model_index: int) -> tuple[Change, int] | None:
+        """Return the next window, or None if the model has to stop."""
+        with self._lock:
+            if not self._windows or self._would_finish_last(model_index):
+                return None
+            return self._windows.popleft()
+
+    def _would_finish_last(self, model_index: int) -> bool:
+        # A slow model must not start a window when the first model can finish
+        # all of the remaining ones sooner, because everything would wait for it.
+        first, own = self._seconds[0], self._seconds[model_index]
+        if model_index == 0 or first is None or own is None:
+            return False
+        return len(self._windows) * first < own
+
+    def record_time(self, model_index: int, seconds: float) -> None:
+        with self._lock:
+            self._seconds[model_index] = seconds
+
+    def clear(self) -> None:
+        """Make all models stop after their current window."""
+        with self._lock:
+            self._windows.clear()
+
+
 def run_model(
-    model: WindowFunction,
+    models: Sequence[WindowFunction],
     audio: torch.Tensor,
     chunk: int,
     overlap: int,
@@ -38,6 +76,8 @@ def run_model(
 ) -> torch.Tensor:
     """Separate audio [2, samples] into [stems, 2, samples].
 
+    `models` are copies of one model, for example on the GPU and on the CPU. They
+    share the windows and run at the same time. The fastest one must be first.
     `chunk` is the window length in samples and `overlap` is how many windows
     cover each sample. `on_progress` receives the finished fraction.
     """
@@ -59,17 +99,34 @@ def run_model(
     for start in starts:
         weights[start : start + chunk] += fade
 
+    windows = [(change, start) for change in PASS_CHANGES[:passes] for start in starts]
+    queue = _WindowQueue(windows, len(models))
+    result_lock = threading.Lock()
     total = None
     finished = 0
-    for change in PASS_CHANGES[:passes]:
-        for start in starts:
-            window = padded[:, start : start + chunk]
-            stems = change(model(change(window)))
-            if total is None:
-                total = torch.zeros(*stems.shape[:-1], padded.shape[-1])
-            total[..., start : start + chunk] += stems * fade
-            finished += 1
-            on_progress(finished / (len(starts) * passes))
+
+    def work(model_index: int) -> None:
+        nonlocal total, finished
+        try:
+            while (window := queue.take(model_index)) is not None:
+                change, start = window
+                began = time.perf_counter()
+                stems = change(models[model_index](change(padded[:, start : start + chunk])))
+                queue.record_time(model_index, time.perf_counter() - began)
+                with result_lock:
+                    if total is None:
+                        total = torch.zeros(*stems.shape[:-1], padded.shape[-1])
+                    total[..., start : start + chunk] += stems * fade
+                    finished += 1
+                    on_progress(finished / len(windows))
+        except BaseException:
+            queue.clear()
+            raise
+
+    with ThreadPoolExecutor(max_workers=len(models)) as executor:
+        futures = [executor.submit(work, index) for index in range(len(models))]
+    for future in futures:
+        future.result()
 
     inside = slice(left, left + length)
     return total[..., inside] / (weights[inside] * passes)

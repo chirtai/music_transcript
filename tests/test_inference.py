@@ -1,3 +1,6 @@
+import threading
+import time
+
 import pytest
 import torch
 
@@ -17,7 +20,7 @@ def ignore_progress(fraction):
 def test_windows_are_joined_without_changing_the_signal(samples, overlap, passes):
     audio = noise(samples)
     stems = run_model(
-        lambda window: torch.stack([window, window / 2]),
+        [lambda window: torch.stack([window, window / 2])],
         audio, 8000, overlap, passes, ignore_progress,
     )
     assert stems.shape == (2, 2, samples)
@@ -34,7 +37,7 @@ def test_each_pass_changes_the_input_and_restores_the_output():
         # Only the left channel is kept, so a swap that is not undone shows.
         return torch.stack([window * torch.tensor([[1.0], [0.0]])])
 
-    stems = run_model(model, audio, 1000, 1, 3, ignore_progress)
+    stems = run_model([model], audio, 1000, 1, 3, ignore_progress)
     torch.testing.assert_close(torch.stack(seen), torch.stack([audio, -audio, audio.flip(0)]))
     # The swapped pass keeps the right channel, the two others the left one.
     torch.testing.assert_close(stems[0], audio * torch.tensor([[2 / 3], [1 / 3]]))
@@ -42,7 +45,7 @@ def test_each_pass_changes_the_input_and_restores_the_output():
 
 def test_progress_rises_to_one():
     fractions = []
-    run_model(lambda window: window[None], noise(5000), 1000, 4, 2, fractions.append)
+    run_model([lambda window: window[None]], noise(5000), 1000, 4, 2, fractions.append)
     assert fractions == sorted(set(fractions))
     assert fractions[-1] == 1
 
@@ -50,4 +53,70 @@ def test_progress_rises_to_one():
 @pytest.mark.parametrize("passes", [0, 4])
 def test_unsupported_number_of_passes_is_an_error(passes):
     with pytest.raises(ValueError):
-        run_model(lambda window: window[None], noise(10), 10, 1, passes, ignore_progress)
+        run_model([lambda window: window[None]], noise(10), 10, 1, passes, ignore_progress)
+
+
+def test_two_models_share_the_windows_and_give_the_same_result():
+    audio = noise(20_000)
+    windows = []
+
+    def make_model(name):
+        def model(window):
+            windows.append((name, window.sum().item()))
+            time.sleep(0.005)
+            return window[None]
+
+        return model
+
+    alone = run_model([make_model("alone")], audio, 1000, 4, 1, ignore_progress)
+    expected = sorted(total for _, total in windows)
+    windows.clear()
+
+    fractions = []
+    models = [make_model("first"), make_model("second")]
+    together = run_model(models, audio, 1000, 4, 1, fractions.append)
+    torch.testing.assert_close(together, alone, atol=1e-5, rtol=0)
+    assert sorted(total for _, total in windows) == expected
+    assert {name for name, _ in windows} == {"first", "second"}
+    assert fractions == sorted(set(fractions))
+    assert fractions[-1] == 1
+
+
+def test_slow_model_does_not_delay_the_end():
+    finished = []
+
+    def make_model(name, seconds):
+        def model(window):
+            time.sleep(seconds)
+            finished.append(name)
+            return window[None]
+
+        return model
+
+    models = [make_model("fast", 0.02), make_model("slow", 0.2)]
+    run_model(models, noise(30_000), 1000, 1, 1, ignore_progress)
+    assert len(finished) == 30
+    assert "slow" in finished
+    assert finished[-1] == "fast"
+
+
+@pytest.mark.parametrize("broken_index", [0, 1])
+def test_error_in_one_model_stops_all(broken_index):
+    has_failed = threading.Event()
+    windows_after_error = []
+
+    def broken(window):
+        has_failed.set()
+        raise RuntimeError("model crashed")
+
+    def working(window):
+        assert has_failed.wait(5)
+        time.sleep(0.05)
+        windows_after_error.append(window)
+        return window[None]
+
+    models = [working, working]
+    models[broken_index] = broken
+    with pytest.raises(RuntimeError, match="model crashed"):
+        run_model(models, noise(50_000), 1000, 1, 1, ignore_progress)
+    assert len(windows_after_error) <= 1

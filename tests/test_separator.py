@@ -47,9 +47,11 @@ def make_song(tmp_path):
     return create
 
 
-def separate(song, tmp_path, quality):
+def separate(song, tmp_path, quality, use_cpu=False):
     fractions = []
-    paths = StemSeparator(Settings()).separate(song, tmp_path / "out", quality, fractions.append)
+    paths = StemSeparator(Settings()).separate(
+        song, tmp_path / "out", quality, use_cpu, fractions.append
+    )
     assert tuple(paths) == STEM_NAMES
     stems = {name: sf.read(path, always_2d=True)[0] for name, path in paths.items()}
     return stems, fractions
@@ -82,6 +84,31 @@ def test_stems_add_up_to_the_song(calls, make_song, tmp_path, quality):
     song = make_song()
     stems, _ = separate(song, tmp_path, quality)
     np.testing.assert_allclose(sum(stems.values()), sf.read(song)[0], atol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "gpu, use_cpu, expected",
+    [("xpu", False, ["xpu"]), ("xpu", True, ["xpu", "cpu"]), ("cpu", True, ["cpu"])],
+)
+def test_cpu_works_next_to_the_gpu_only_if_wanted(
+    calls, monkeypatch, make_song, tmp_path, gpu, use_cpu, expected
+):
+    devices = {"load_hyperace": [], "load_sw": []}
+    for name, used in devices.items():
+        load = getattr(models, name)
+
+        def record(settings, device, load=load, used=used):
+            used.append(device.type)
+            return load(settings, device)
+
+        monkeypatch.setattr(models, name, record)
+    monkeypatch.setattr(models, "select_device", lambda: torch.device(gpu))
+
+    song = make_song()
+    stems, fractions = separate(song, tmp_path, Quality.MEDIUM, use_cpu)
+    assert devices == {"load_hyperace": expected, "load_sw": expected}
+    np.testing.assert_allclose(sum(stems.values()), sf.read(song)[0], atol=1e-6)
+    assert fractions == sorted(set(fractions))
 
 
 def test_progress_rises_to_one(calls, make_song, tmp_path):

@@ -42,10 +42,12 @@ class StemSeparator:
         wav_path: Path,
         output_dir: Path,
         quality: Quality,
+        use_cpu: bool,
         on_progress: Callable[[float], None],
     ) -> dict[str, Path]:
         """Write the stems of a 44.1 kHz stereo WAV file and return their paths.
 
+        With `use_cpu` the CPU works next to the GPU, if there is one.
         `on_progress` receives the finished fraction of the separation.
         """
         # Imported here because PyTorch is slow to load and the web server,
@@ -54,7 +56,7 @@ class StemSeparator:
 
         samples, sample_rate = sf.read(wav_path, dtype="float32", always_2d=True)
         song = torch.from_numpy(samples.T)
-        stems = self._run_models(song, quality, on_progress)
+        stems = self._run_models(song, quality, use_cpu, on_progress)
 
         # Everything the models did not assign to a stem goes to "other", so
         # the stems always add up to the song.
@@ -81,6 +83,7 @@ class StemSeparator:
         self,
         song: "torch.Tensor",
         quality: Quality,
+        use_cpu: bool,
         on_progress: Callable[[float], None],
     ) -> dict[str, "torch.Tensor"]:
         import torch
@@ -89,13 +92,15 @@ class StemSeparator:
         from stem_splitter.inference import run_model
 
         preset = QUALITY_PRESETS[quality]
-        device = models.select_device()
+        devices = [models.select_device()]
+        if use_cpu and devices[0].type != "cpu":
+            devices.append(torch.device("cpu"))
 
         vocals = None
         sw_input = song
         sw_progress_start = 0.0
         if preset.uses_hyperace:
-            hyperace = models.load_hyperace(self._settings, device)
+            hyperace = [models.load_hyperace(self._settings, device) for device in devices]
             vocals = run_model(
                 hyperace,
                 song,
@@ -107,12 +112,12 @@ class StemSeparator:
             # The GPU has no room for both models.
             del hyperace
             gc.collect()
-            if device.type == "xpu":
+            if devices[0].type == "xpu":
                 torch.xpu.empty_cache()
             sw_input = song - vocals
             sw_progress_start = HYPERACE_TIME_SHARE
 
-        sw = models.load_sw(self._settings, device)
+        sw = [models.load_sw(self._settings, device) for device in devices]
         output = run_model(
             sw,
             sw_input,

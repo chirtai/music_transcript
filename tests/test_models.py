@@ -7,6 +7,7 @@ from torch import nn
 
 from stem_splitter import models
 from stem_splitter.config import ModelFile, Settings
+from stem_splitter.inference import run_model
 from stem_splitter.models import (
     GroupedTransformer,
     MemoryLimits,
@@ -149,6 +150,33 @@ def test_gpu_gives_the_same_result_as_the_cpu(load, stems, music):
     ratio_db = 10 * torch.log10(on_cpu.square().mean() / error)
     print(f"signal/error: {ratio_db:.1f} dB")
     assert ratio_db > 60
+
+
+@pytest.mark.slow
+def test_gpu_and_cpu_together_give_the_same_result_as_the_gpu(music):
+    if not torch.xpu.is_available():
+        pytest.skip("needs an Intel GPU")
+    # See the test above for the reason for the noise.
+    noise = torch.randn(music.shape, generator=torch.Generator().manual_seed(0))
+    audio = music + 1e-4 * noise
+    devices = [torch.device("xpu"), CPU]
+    networks = [load_sw(Settings(), device) for device in devices]
+    used = []
+
+    def track(device, network):
+        def model(window):
+            used.append(device.type)
+            return network(window)
+
+        return model
+
+    together = [track(*pair) for pair in zip(devices, networks)]
+    # Shorter windows than in the application keep this test fast.
+    alone = run_model(networks[:1], audio, 240 * 512, 4, 1, lambda fraction: None)
+    both = run_model(together, audio, 240 * 512, 4, 1, lambda fraction: None)
+    assert set(used) == {"xpu", "cpu"}
+    error = (both - alone).square().mean()
+    assert 10 * torch.log10(alone.square().mean() / error) > 60
 
 
 @pytest.mark.slow

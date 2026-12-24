@@ -121,7 +121,9 @@ def separate_song(
     def report(fraction: float) -> None:
         progress.value = fraction
 
-    StemSeparator(settings).separate(wav_path, output_dir, quality, report)
+    StemSeparator(settings).separate(
+        wav_path, output_dir, quality, use_cpu=False, on_progress=report
+    )
 
 
 class JobManager:
